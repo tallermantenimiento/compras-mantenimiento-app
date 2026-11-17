@@ -477,6 +477,37 @@ main{max-width:1400px;}
 @media print{body{padding-right:0!important}.ldh-dir-ai-dock{display:none!important}}
 </style>
 
+
+<style id="compras-ot-historico-css">
+.compras-busqueda,.compras-anulados{margin-top:10px}
+.compras-barra-filtros{display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin-bottom:8px}
+.compras-barra-filtros .field{min-width:145px;flex:1}
+.compras-barra-filtros select{width:100%;padding:6px;border:1px solid var(--border);border-radius:7px;background:#fff}
+.compras-barra-filtros input{width:100%;border-radius:7px}
+.compras-ot-tabla{width:100%;border-collapse:collapse;font-size:11px}
+.compras-ot-tabla th,.compras-ot-tabla td{border-bottom:1px solid #d1d5db;padding:7px 5px;vertical-align:top;text-align:left}
+.compras-ot-tabla th{background:#e5e7eb;font-size:10px}
+.compras-ot-tabla tbody tr:nth-child(odd){background:#f9fafb}
+.compras-ot-estado{display:inline-block;border-radius:999px;padding:3px 8px;border:1px solid #cbd5e1;background:#f1f5f9;white-space:nowrap;font-size:10px}
+.compras-ot-estado.anulado{border-color:#fca5a5;color:#b91c1c;background:#fef2f2}
+.compras-ot-estado.entregado{border-color:#86efac;color:#166534;background:#f0fdf4}
+.compras-ot-estado.recibido{border-color:#93c5fd;color:#1d4ed8;background:#eff6ff}
+.compras-ot-estado.pendiente{border-color:#fcd34d;color:#92400e;background:#fffbeb}
+.compras-anulados summary{padding:9px 12px;background:#f3f4f6;border:1px solid var(--border);border-radius:9px;cursor:pointer;font-size:12px;font-weight:700}
+.compras-anulados[open] summary{border-radius:9px 9px 0 0}
+.compras-anulados-content{padding:9px;border:1px solid var(--border);border-top:none;border-radius:0 0 9px 9px;overflow:auto}
+.compras-table-scroll{overflow:auto;max-height:450px}
+.compras-form-dialog{border:1px solid #cbd5e1;border-radius:14px;max-width:min(570px,96vw);width:100%;max-height:86vh;overflow:auto;padding:20px;background:white;color:#111827;box-shadow:0 20px 75px #0004}
+.compras-form-dialog::backdrop{background:#0f172a99}
+.compras-form-dialog h2{font-size:17px;margin-bottom:10px}
+.compras-form-dialog .field{margin:10px 0}
+.compras-form-dialog input,.compras-form-dialog textarea{width:100%;border-radius:8px;padding:8px}
+.compras-form-dialog textarea{min-height:95px}
+.compras-form-actions{display:flex;justify-content:flex-end;gap:9px;margin-top:12px}
+.compras-form-error{font-size:12px;color:#b91c1c;white-space:pre-wrap;margin-top:8px}
+.compras-ot-meta{font-size:11px;color:#64748b;margin-top:4px}
+@media(max-width:700px){.compras-ot-tabla{min-width:650px}}
+</style>
 </head>
 <body>
 
@@ -533,6 +564,19 @@ main{max-width:1400px;}
           </div>
         </section>
 
+
+<section class="panel compras-busqueda" id="panelBusquedaOTCompras">
+<h2>Buscar pedidos por OT / referencia <span class="badge">Todos los años</span></h2>
+<div class="compras-barra-filtros">
+ <div class="field" style="flex:2;min-width:180px"><label for="buscarComprasOT">OT, referencia o material</label><input id="buscarComprasOT" type="text" placeholder="Escribe una OT o referencia" autocomplete="off"></div>
+ <div class="field"><label for="filtrarComprasEstado">Estado</label><select id="filtrarComprasEstado"><option value="">Todos los estados</option><option value="pendiente">Pendiente</option><option value="pedido">Pedido</option><option value="recibido">Entregado parcial</option><option value="entregado">Entregado</option><option value="anulado">Anulado</option></select></div>
+ <div class="field"><label for="filtrarComprasSector">Sector</label><select id="filtrarComprasSector"><option value="">Todos los sectores</option></select></div>
+ <button type="button" id="limpiarComprasBusqueda" class="btn-sm">Limpiar</button>
+</div>
+<div class="compras-ot-meta" id="comprasBusquedaResumen">Escribe una OT o elige un filtro para buscar.</div>
+<div class="compras-table-scroll"><table class="compras-ot-tabla"><thead><tr><th>Fecha / sector</th><th>Referencia / OT</th><th>Material</th><th>Estado / detalle</th><th>Acciones</th></tr></thead><tbody id="comprasBusquedaResultados"></tbody></table></div>
+<button type="button" class="btn-sm" id="comprasMostrarMas" hidden>Mostrar más pedidos</button>
+</section>
         <section class="panel">
           <h2>
             Pedidos del sector activo
@@ -553,6 +597,11 @@ main{max-width:1400px;}
             <div class="entregados-header" id="headerEntregados"><span class="label">Pedidos entregados</span><span class="badge" id="badgeEntregados">0</span></div>
             <div class="entregados-body" id="bodyEntregados" style="display:block;"><div id="containerEntregadosDinamico"></div></div>
           </div>
+
+<details id="comprasAnulados" class="compras-anulados">
+ <summary>Pedidos anulados del sector <span id="comprasAnuladosNumero" class="badge">0</span></summary>
+ <div class="compras-anulados-content"><div class="compras-table-scroll"><table class="compras-ot-tabla"><thead><tr><th>Fecha / sector</th><th>Referencia / OT</th><th>Material</th><th>Motivo / fecha anulación</th><th>Acciones</th></tr></thead><tbody id="comprasAnuladosResultados"></tbody></table></div></div>
+</details>
           <div style="margin-top:10px;border-top:1px dashed var(--border);padding-top:8px;">
             <h3 style="font-size:13px;margin-bottom:4px;">Crear pedido desde el panel</h3>
             <div class="row" style="margin-top:4px;">
@@ -639,6 +688,27 @@ main{max-width:1400px;}
 </main>
 <footer>Los responsables usan la URL <strong>app_responsable.html?sector=CODIGO-SECTOR</strong>. El código se ve en la tabla de sectores.</footer>
 
+
+
+<dialog id="comprasEditarDialog" class="compras-form-dialog">
+<form id="comprasEditarForm">
+<h2>Editar pedido</h2><p id="comprasEditarInfo" class="compras-ot-meta"></p>
+<div class="field"><label for="comprasEditarRef">Referencia / OT</label><input id="comprasEditarRef" maxlength="1000" required></div>
+<div class="field"><label for="comprasEditarMat">Material solicitado</label><textarea id="comprasEditarMat" maxlength="20000"></textarea></div>
+<p class="compras-ot-meta">Se conserva el pedido original, su estado, entregas, importe y proveedor. La referencia anterior seguirá siendo localizable.</p>
+<div role="alert" class="compras-form-error" id="comprasEditarError"></div>
+<div class="compras-form-actions"><button type="button" id="comprasEditarCerrar" class="btn-sm">Cancelar</button><button type="submit" id="comprasEditarGuardar" class="btn-main">Guardar cambios</button></div>
+</form>
+</dialog>
+<dialog id="comprasAnularDialog" class="compras-form-dialog">
+<form id="comprasAnularForm">
+<h2>Anular pedido</h2><p id="comprasAnularInfo" class="compras-ot-meta"></p>
+<div class="field"><label for="comprasAnularMotivo">Motivo de anulación (obligatorio)</label><textarea id="comprasAnularMotivo" maxlength="4000" required placeholder="Explica por qué se anula este pedido"></textarea></div>
+<p class="compras-ot-meta">El pedido no se eliminará. Podrás localizarlo por su OT y consultar la fecha y el motivo.</p>
+<div role="alert" class="compras-form-error" id="comprasAnularError"></div>
+<div class="compras-form-actions"><button type="button" id="comprasAnularCerrar" class="btn-sm">Volver</button><button type="submit" id="comprasAnularGuardar" class="btn-main">Anular y conservar</button></div>
+</form>
+</dialog>
 
 <div id="modalParcial" class="modal-parcial-backdrop" aria-hidden="true">
   <div class="modal-parcial-card">
@@ -730,9 +800,9 @@ main{max-width:1400px;}
 
   function slug(str){ return (str || '').toString().trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,''); }
   function prettySector(id){ if(!id) return 'SIN SECTOR'; return id.replace(/-/g,' ').toUpperCase(); }
-  function normalizarEstado(r){ if(!r||r==='pendiente') return 'pendiente'; if(r==='pedido')return 'pedido'; if(r==='recibido')return 'recibido'; if(r==='entregado')return 'entregado'; return r;}
-  function estadoClase(e){ if(e==='pendiente')return 'estado-pendiente'; if(e==='pedido')return 'estado-pedido'; if(e==='recibido')return 'estado-recibido'; if(e==='entregado')return 'estado-entregado'; return 'estado-pendiente';}
-  function estadoTexto(e){ if(e==='pendiente')return 'Pendiente'; if(e==='pedido')return 'Pedido'; if(e==='recibido')return 'Entregado parcial'; if(e==='entregado')return 'Entregado'; return 'Pendiente';}
+  function normalizarEstado(r){let n=String(r||'pendiente').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();if(n==='cancelado'||n==='cancelada'||n==='anulada'||n==='anulado')return 'anulado';if(n==='parcial'||n==='entregado parcial')return 'recibido';return n;}
+  function estadoClase(e){return ['pendiente','pedido','recibido','entregado','anulado'].includes(e)?'estado-'+e:'estado-pendiente';}
+  function estadoTexto(e){return {pendiente:'Pendiente',pedido:'Pedido',recibido:'Entregado parcial',entregado:'Entregado',anulado:'Anulado'}[e]||String(e||'Pendiente');}
   function nombreMes(n){ const i=parseInt(n,10); const m=['Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Sep','Oct','Nov','Dic']; return m[i-1]||'Mes '+n;}
   function parseFecha(d){ 
     try{if(d.fechaRecibidoTS)return d.fechaRecibidoTS.toDate();}catch(e){} 
@@ -769,6 +839,8 @@ main{max-width:1400px;}
   let unsubSectores=null, unsubPedidosSector=null, unsubPedidosGlobal=null, sectoresCache=[], pendientesPorSector={};
   let globalPedidosEntregados = [];
   let aiPedidosCache = [];
+  let comprasTodosPedidos=[],comprasSectorPedidos=[],comprasBusquedaLimite=50,comprasBusquedaListaReady=false,comprasDialogoActual=null;
+  let comprasPedidosMap=new Map();
 
 
   function htmlAttr(v){
@@ -836,7 +908,7 @@ main{max-width:1400px;}
         s.push({id:d.id, nombre:da.nombre||d.id, slug:da.slug||d.id, password:da.password||''});
       });
       sectoresCache=s;
-      renderSectores();
+      renderSectores();comprasActualizarSectores();
     });
   }
 
@@ -844,18 +916,20 @@ main{max-width:1400px;}
     unsubPedidosGlobal && unsubPedidosGlobal();
     unsubPedidosGlobal = db.collection('pedidos').onSnapshot(snapshot=>{
       const c={}, t={};
+      comprasTodosPedidos=[];comprasPedidosMap=new Map();
       globalPedidosEntregados = [];
       aiPedidosCache = [];
 
       snapshot.forEach(doc=>{
         const d=doc.data()||{};
+        comprasTodosPedidos.push({id:doc.id,data:d});comprasPedidosMap.set(doc.id,d);
         const est=normalizarEstado(d.estado);
         aiPedidosCache.push({id:doc.id, sector:d.sector||'', referencia:d.referencia||'', material:d.material||'', estado:est, empresa:d.empresa||'', proveedor:d.proveedor||'', importeCompra:d.importeCompra||0, fechaPedido:d.fechaPedido||'', fechaRecibido:d.fechaRecibido||'', comentarioParcial:d.comentarioParcial||'', pedidoFaltante:!!d.pedidoFaltante, creadoEn:d.creadoEn||null});
         const sec=d.sector||'';
         let emp=d.empresa&&d.empresa.trim()?d.empresa.trim():'Sin empresa';
         if(emp==='SLUM')emp='SKLUM';
 
-        if(est!=='entregado') c[sec]=(c[sec]||0)+1;
+        if(est!=='entregado'&&est!=='anulado') c[sec]=(c[sec]||0)+1;
 
         if(est==='entregado'){
           const r=(d.importeCompra||'').toString().replace(',','.');
@@ -879,6 +953,8 @@ main{max-width:1400px;}
 
       pendientesPorSector=c;
       totalesEmpresasGlobal=t;
+      comprasBusquedaListaReady=true;
+      comprasActualizarSectores();comprasMostrarBusqueda();comprasMostrarAnulados();
 
       renderSectores();
       renderEmpresasPanel();
@@ -963,14 +1039,14 @@ main{max-width:1400px;}
       const p=[];
       snapshot.forEach(d=>{
         const da=d.data()||{};
-        p.push({ id:d.id, fechaPedido:da.fechaPedido||'', fechaRecibido:da.fechaRecibido||'', ref:da.referencia||'', mat:da.material||'', empresa:da.empresa||'', importeCompra:da.importeCompra||'', proveedor:da.proveedor||'', estado:normalizarEstado(da.estado), comentarioParcial:da.comentarioParcial||'', pedidoFaltante:!!da.pedidoFaltante });
+        p.push({ id:d.id, raw:da, fechaPedido:da.fechaPedido||'', fechaRecibido:da.fechaRecibido||'', ref:da.referencia||'', mat:da.material||'', empresa:da.empresa||'', importeCompra:da.importeCompra||'', proveedor:da.proveedor||'', estado:normalizarEstado(da.estado), comentarioParcial:da.comentarioParcial||'', pedidoFaltante:!!da.pedidoFaltante });
       });
-      renderPedidos(p);
+      comprasSectorPedidos=p;renderPedidos(p);comprasMostrarAnulados();
     });
   }
 
   function renderPedidos(pedidos){
-    tbodyActivos.innerHTML=''; containerEntregados.innerHTML=''; const act=[], ent=[]; pedidos.forEach(p=>{ if(p.estado==='entregado') ent.push(p); else act.push(p); });
+    tbodyActivos.innerHTML=''; containerEntregados.innerHTML=''; const act=[], ent=[]; pedidos.forEach(p=>{ if(p.estado==='anulado')return; if(p.estado==='entregado') ent.push(p); else act.push(p); });
     badgeResumen.textContent=String(pedidos.length); badgeEntregados.textContent=String(ent.length);
     if(!act.length){ const tr=document.createElement('tr'); tr.innerHTML='<td colspan="7" style="font-size:11px;color:#6b7280">Sin pedidos para este sector.</td>'; tbodyActivos.appendChild(tr); }
     else{
@@ -994,7 +1070,7 @@ main{max-width:1400px;}
             </div>
         `;
 
-        tr.innerHTML=`<td>${fm}</td><td>${p.ref||''}</td><td>${materialCell}</td><td>${cellImpProv}</td><td><div class="empresa-pills" data-id="${p.id}">${eh}</div></td><td>${p.comentarioParcial ? '<button type="button" class="parcial-note-pill" data-accion="abrirParcial" data-estado="recibido" data-id="'+p.id+'" data-ref="'+htmlAttr(p.ref||'')+'" data-mat="'+htmlAttr(p.mat||'')+'" data-comentario="'+htmlAttr(p.comentarioParcial||'')+'">Ver faltante</button>' : '<span class="estado-pill '+cl+'"><span class="dot"></span>'+tx+'</span>'}</td><td class="acciones-pedido"><button class="btn-sm estado-btn" data-accion="setEstado" data-estado="pendiente" data-id="${p.id}">Pendiente</button><button class="btn-sm estado-btn ${p.comentarioParcial && p.pedidoFaltante?'parcial-activo':''}" data-accion="${p.comentarioParcial?'pedidoFaltante':'setEstado'}" data-estado="pedido" data-id="${p.id}">${p.comentarioParcial?(p.pedidoFaltante?'Pedido faltante':'Pedido faltante'):'Pedido'}</button><button class="btn-sm estado-btn" data-accion="abrirParcial" data-estado="recibido" data-id="${p.id}" data-ref="${htmlAttr(p.ref||'')}" data-mat="${htmlAttr(p.mat||'')}" data-comentario="${htmlAttr(p.comentarioParcial||'')}">Entregado parcial</button><button class="btn-sm estado-btn" data-accion="setEstado" data-estado="entregado" data-id="${p.id}">${p.comentarioParcial?'Entregado faltante':'Entregado'}</button><button class="btn-sm danger" data-accion="anularPedido" data-id="${p.id}">Anular pedido</button></td>`;
+        tr.innerHTML=`<td>${fm}</td><td>${htmlAttr(p.ref||'')}</td><td>${materialCell}</td><td>${cellImpProv}</td><td><div class="empresa-pills" data-id="${p.id}">${eh}</div></td><td>${p.comentarioParcial ? '<button type="button" class="parcial-note-pill" data-accion="abrirParcial" data-estado="recibido" data-id="'+p.id+'" data-ref="'+htmlAttr(p.ref||'')+'" data-mat="'+htmlAttr(p.mat||'')+'" data-comentario="'+htmlAttr(p.comentarioParcial||'')+'">Ver faltante</button>' : '<span class="estado-pill '+cl+'"><span class="dot"></span>'+tx+'</span>'}</td><td class="acciones-pedido"><button class="btn-sm estado-btn" data-accion="setEstado" data-estado="pendiente" data-id="${p.id}">Pendiente</button><button class="btn-sm estado-btn ${p.comentarioParcial && p.pedidoFaltante?'parcial-activo':''}" data-accion="${p.comentarioParcial?'pedidoFaltante':'setEstado'}" data-estado="pedido" data-id="${p.id}">${p.comentarioParcial?(p.pedidoFaltante?'Pedido faltante':'Pedido faltante'):'Pedido'}</button><button class="btn-sm estado-btn" data-accion="abrirParcial" data-estado="recibido" data-id="${p.id}" data-ref="${htmlAttr(p.ref||'')}" data-mat="${htmlAttr(p.mat||'')}" data-comentario="${htmlAttr(p.comentarioParcial||'')}">Entregado parcial</button><button class="btn-sm estado-btn" data-accion="setEstado" data-estado="entregado" data-id="${p.id}">${p.comentarioParcial?'Entregado faltante':'Entregado'}</button><button class="btn-sm" data-accion="editarCompras" data-id="${p.id}">Editar</button><button class="btn-sm danger" data-accion="anularPedido" data-id="${p.id}">Anular pedido</button></td>`;
         const b=tr.querySelectorAll('.estado-btn'); b.forEach(bt=>{if(bt.dataset.estado===p.estado)bt.classList.add('activo');});
         if(p.empresa){ const c=tr.querySelector('.empresa-pills'); if(c){ const bt=c.querySelector(`.pill-empresa[data-empresa="${p.empresa}"]`); if(bt) bt.classList.add('activa'); } }
         tbodyActivos.appendChild(tr);
@@ -1079,22 +1155,22 @@ main{max-width:1400px;}
             const valMatArchived = p.mat || '';
             const materialCellArchived = `<textarea class="input-material-entregados" data-id="${p.id}" placeholder="Descripción del material" style="min-height:40px;width:100%;font-size:10px;padding:4px;border-radius:6px;border:1px solid var(--border);white-space:pre-wrap;overflow-wrap:break-word;">${valMatArchived}</textarea>`;
 
-            tr.innerHTML=`<td><input type="text" class="input-fecha" data-id="${p.id}" value="${fm}" placeholder="dd/mm/yyyy" style="width:75px;border:none;background:transparent;font-size:11px;color:#374151;"></td><td>${p.ref||''}</td><td>${materialCellArchived}</td><td>${p.empresa||''}</td><td>${cellImpProv}</td><td><span class="estado-pill estado-entregado"><span class="dot"></span>Entregado</span></td><td class="acciones-pedido"><button class="btn-sm estado-btn" data-accion="setEstado" data-estado="pendiente" data-id="${p.id}">Volver a pendiente</button><button class="btn-sm danger" data-accion="borrar" data-id="${p.id}">Borrar</button></td>`; tmb.appendChild(tr); }); dm.appendChild(tm); tdC.appendChild(dm); }
+            tr.innerHTML=`<td><input type="text" class="input-fecha" data-id="${p.id}" value="${fm}" placeholder="dd/mm/yyyy" style="width:75px;border:none;background:transparent;font-size:11px;color:#374151;"></td><td>${p.ref||''}</td><td>${materialCellArchived}</td><td>${p.empresa||''}</td><td>${cellImpProv}</td><td><span class="estado-pill estado-entregado"><span class="dot"></span>Entregado</span></td><td class="acciones-pedido"><button class="btn-sm estado-btn" data-accion="setEstado" data-estado="pendiente" data-id="${p.id}">Volver a pendiente</button><button class="btn-sm" data-accion="editarCompras" data-id="${p.id}">Editar</button><button class="btn-sm danger" data-accion="anularPedido" data-id="${p.id}">Anular</button></td>`; tmb.appendChild(tr); }); dm.appendChild(tm); tdC.appendChild(dm); }
         const yo=Object.keys(hi).sort((a,b)=>b-a);
         if(yo.length>0){ const da=document.createElement('div'); da.className='archive-section'; const ha=document.createElement('div'); ha.className='archivo-header'; ha.innerHTML=`<span>Histórico / Años anteriores (${yo.join(', ')})</span><span>▼</span>`; const ba=document.createElement('div'); ba.className='archivo-body';
           ha.addEventListener('click',()=>{ const io=ba.classList.contains('open'); if(io){ ba.classList.remove('open'); ha.querySelector('span:last-child').textContent='▼'; }else{ ba.classList.add('open'); ha.querySelector('span:last-child').textContent='▲'; } });
-          yo.forEach(y=>{ const oy=hi[y]; const dy=document.createElement('div'); dy.style.padding='8px'; dy.style.borderBottom='1px solid #eee'; dy.innerHTML=`<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;"><strong style="font-size:12px;">Año ${y} (${oy.length} pedidos)</strong><button class="btn-sm danger btn-borrar-anio" data-year="${y}" data-empresa="${e}">Borrar año ${y}</button></div>`; const th=document.createElement('table'); th.style.margin='0'; th.innerHTML=`<thead><tr><th>Entrega</th><th>Ref</th><th>Material</th><th>Acciones</th></tr></thead><tbody></tbody>`; const tbh=th.querySelector('tbody');
+          yo.forEach(y=>{ const oy=hi[y]; const dy=document.createElement('div'); dy.style.padding='8px'; dy.style.borderBottom='1px solid #eee'; dy.innerHTML=`<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;"><strong style="font-size:12px;">Año ${y} (${oy.length} pedidos)</strong><span class="compras-ot-meta">Histórico protegido</span></div>`; const th=document.createElement('table'); th.style.margin='0'; th.innerHTML=`<thead><tr><th>Entrega</th><th>Ref</th><th>Material</th><th>Acciones</th></tr></thead><tbody></tbody>`; const tbh=th.querySelector('tbody');
             oy.forEach(p=>{ const tr=document.createElement('tr'); 
             const valMatHistorico = p.mat || '';
             const materialCellHistorico = `<textarea class="input-material-entregados" data-id="${p.id}" placeholder="Descripción del material" style="min-height:30px;width:100%;font-size:10px;padding:4px;border-radius:6px;border:1px solid var(--border);white-space:pre-wrap;overflow-wrap:break-word;">${valMatHistorico}</textarea>`;
 
-            tr.innerHTML=`<td>${p.fechaRecibido||''}</td><td>${p.ref}</td><td>${materialCellHistorico}</td><td><button class="btn-sm danger" data-accion="borrar" data-id="${p.id}">X</button></td>`; tbh.appendChild(tr); }); dy.appendChild(th); ba.appendChild(dy); });
+            tr.innerHTML=`<td>${p.fechaRecibido||''}</td><td>${p.ref}</td><td>${materialCellHistorico}</td><td><button class="btn-sm" data-accion="editarCompras" data-id="${p.id}">Editar</button><button class="btn-sm danger" data-accion="anularPedido" data-id="${p.id}">Anular</button></td>`; tbh.appendChild(tr); }); dy.appendChild(th); ba.appendChild(dy); });
           da.appendChild(ha); da.appendChild(ba); tdC.appendChild(da); }
         trC.appendChild(tdC); tb.appendChild(trC);
       });
       tb.addEventListener('click',function(e){
         const rg=e.target.closest('.grupo-empresa-row'); if(rg){ const emp=rg.dataset.empresa; const col=rg.dataset.colapsado==='1'; rg.dataset.colapsado=col?'0':'1'; const ch=rg.querySelector('.grupo-empresa-chevron'); if(ch)ch.textContent=col?'▲':'▼'; const cr=tb.querySelector(`.fila-empresa-content[data-empresa="${emp}"]`); if(cr)cr.style.display=col?'table-row':'none'; }
-        const bdy=e.target.closest('.btn-borrar-anio'); if(bdy){ const y=bdy.dataset.year; const emp=bdy.dataset.empresa; const dy=bdy.closest('div').parentElement; const bb=dy.querySelectorAll('button[data-accion="borrar"]'); if(confirm(`¿Borrar ${bb.length} pedidos del año ${y} de ${emp}?`)){ bb.forEach(b=>{ db.collection('pedidos').doc(b.dataset.id).delete().catch(err=>console.warn(err)); }); } }
+        // El borrado masivo de años queda deshabilitado para preservar el histórico.
       });
     }
   }
@@ -1166,7 +1242,7 @@ main{max-width:1400px;}
       }
     });
 
-    containerEntregados.addEventListener('click',function(e){ const b=e.target.closest('button'); if(!b)return; const a=b.dataset.accion; const id=b.dataset.id; if(a==='setEstado'){ const s=b.dataset.estado; db.collection('pedidos').doc(id).update({estado:s}).catch(err=>alert('Error')); } else if(a==='borrar'){ if(confirm('¿Borrar?')) db.collection('pedidos').doc(id).delete().catch(err=>alert('Error')); } });
+    containerEntregados.addEventListener('click',function(e){ const b=e.target.closest('button'); if(!b)return; const a=b.dataset.accion; const id=b.dataset.id; if(a==='setEstado'){ const s=b.dataset.estado; db.collection('pedidos').doc(id).update({estado:s}).catch(err=>alert('Error')); } else if(a==='anularPedido'){comprasAbrirAnular(id);} else if(a==='editarCompras'){comprasAbrirEditar(id);} });
   }
 
   btnCrearSector.addEventListener('click',function(){
@@ -1200,14 +1276,8 @@ main{max-width:1400px;}
       return;
     }
 
-    if(b.dataset.accion==='anularPedido'){
-      if(confirm('¿Anular este pedido? Se borrará definitivamente de Compras.')){
-        db.collection('pedidos').doc(b.dataset.id).delete().catch(function(err){
-          alert('Error al anular pedido: ' + err);
-        });
-      }
-      return;
-    }
+    if(b.dataset.accion==='anularPedido'){comprasAbrirAnular(b.dataset.id);return;}
+    if(b.dataset.accion==='editarCompras'){comprasAbrirEditar(b.dataset.id);return;}
 
     if(b.dataset.accion==='pedidoFaltante'){
       db.collection('pedidos').doc(b.dataset.id).update({
@@ -1745,6 +1815,120 @@ const prov = (p.proveedor || '').toLowerCase();
   if(btnGuardarParcial) btnGuardarParcial.addEventListener('click', guardarDialogoParcial);
   if(modalParcial) modalParcial.addEventListener('click', function(e){ if(e.target === modalParcial) cerrarDialogoParcial(); });
 
+
+
+/* COMPRAS_OT_ANULADOS_EDICION_V1: sin migración y sin borrados */
+function comprasNormalizar(v){return String(v==null?'':v).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();}
+function comprasRef(p){return String(p.referencia??p.ref??'');}
+function comprasMat(p){return String(p.material??p.mat??'');}
+function comprasEstado(p){return p.anulado===true||p.cancelado===true?'anulado':normalizarEstado(p.estado||p.estadoPedido||p.status||'pendiente');}
+function comprasCoincide(p,q){
+ const term=comprasNormalizar(q);if(!term)return true;
+ const compact=term.replace(/[^a-z0-9]/g,'');
+ const values=[comprasRef(p),comprasMat(p),p.ot,p.OT,p.numeroOT,p.referenciaOT,...(Array.isArray(p.referenciasAnteriores)?p.referenciasAnteriores:[])];
+ if(Array.isArray(p.historialCompras))p.historialCompras.forEach(h=>{if(h&&h.referenciaAnterior)values.push(h.referenciaAnterior);});
+ return values.some(v=>{const t=comprasNormalizar(v);return t.includes(term)||(compact.length>=3&&t.replace(/[^a-z0-9]/g,'').includes(compact));});
+}
+function comprasNombreSector(id){return sectoresCache.find(s=>(s.slug||s.id)===id)?.nombre||prettySector(id);}
+function comprasActualizarSectores(){
+ const select=document.getElementById('filtrarComprasSector'),old=select.value,ids=new Set(sectoresCache.map(s=>s.slug||s.id));
+ comprasTodosPedidos.forEach(p=>{if(p.data.sector)ids.add(p.data.sector);});
+ select.replaceChildren(new Option('Todos los sectores',''));
+ [...ids].sort((a,b)=>comprasNombreSector(a).localeCompare(comprasNombreSector(b),'es')).forEach(id=>select.add(new Option(comprasNombreSector(id),id)));
+ if(ids.has(old))select.value=old;
+}
+function comprasFila(entry,anulados=false){
+ const p=entry.data,tr=document.createElement('tr');
+ function cell(){const c=document.createElement('td');tr.appendChild(c);return c;}
+ const f=cell();f.textContent=p.fechaPedido||'';const sec=document.createElement('div');sec.className='compras-ot-meta';sec.textContent=comprasNombreSector(p.sector||'');f.appendChild(sec);
+ const ref=cell();ref.textContent=comprasRef(p);
+ const mat=cell();mat.textContent=comprasMat(p);
+ const details=document.createElement('div');details.className='compras-ot-meta';details.textContent=[p.empresa,p.proveedor,p.importeCompra!==undefined&&p.importeCompra!==''?String(p.importeCompra)+' €':''].filter(Boolean).join(' · ');mat.appendChild(details);
+ const state=cell();
+ if(!anulados){const pill=document.createElement('span');pill.className='compras-ot-estado '+comprasEstado(p);pill.textContent=estadoTexto(comprasEstado(p));state.appendChild(pill);}
+ if(comprasEstado(p)==='anulado'){
+ const d=document.createElement('div');d.className='compras-ot-meta';d.textContent='Anulado: '+(p.fechaAnulacion||'Fecha no registrada')+' · Motivo: '+(p.motivoAnulacion||'No registrado');state.appendChild(d);
+ }else if(p.comentarioParcial){const d=document.createElement('div');d.className='compras-ot-meta';d.textContent='Faltante: '+p.comentarioParcial;state.appendChild(d);}
+ else if(comprasEstado(p)==='entregado'){const d=document.createElement('div');d.className='compras-ot-meta';d.textContent='Entrega: '+(p.fechaRecibido||'Sin fecha');state.appendChild(d);}
+ const actions=cell();const edit=document.createElement('button');edit.type='button';edit.className='btn-sm';edit.textContent='Editar';edit.addEventListener('click',()=>comprasAbrirEditar(entry.id));actions.appendChild(edit);
+ if(comprasEstado(p)!=='anulado'){const cancel=document.createElement('button');cancel.type='button';cancel.className='btn-sm danger';cancel.textContent='Anular';cancel.style.marginLeft='5px';cancel.addEventListener('click',()=>comprasAbrirAnular(entry.id));actions.appendChild(cancel);}
+ return tr;
+}
+function comprasMostrarBusqueda(){
+ const tbody=document.getElementById('comprasBusquedaResultados'),summary=document.getElementById('comprasBusquedaResumen'),more=document.getElementById('comprasMostrarMas');
+ tbody.replaceChildren();more.hidden=true;
+ if(!comprasBusquedaListaReady){summary.textContent='Cargando pedidos…';return;}
+ const term=document.getElementById('buscarComprasOT').value,state=document.getElementById('filtrarComprasEstado').value,sector=document.getElementById('filtrarComprasSector').value;
+ if(!term.trim()&&!state&&!sector){summary.textContent='Escribe una OT o elige un filtro para consultar todos los años.';return;}
+ const all=comprasTodosPedidos.filter(x=>(!state||comprasEstado(x.data)===state)&&(!sector||x.data.sector===sector)&&comprasCoincide(x.data,term));
+ const found=all.slice(0,comprasBusquedaLimite);summary.textContent=all.length+' pedido(s) encontrado(s) · Todos los años'+(found.length<all.length?' · Mostrando '+found.length:'');
+ found.forEach(x=>tbody.appendChild(comprasFila(x)));more.hidden=found.length===all.length;
+ if(!all.length){const tr=document.createElement('tr'),td=document.createElement('td');td.colSpan=5;td.textContent='Sin coincidencias';tr.appendChild(td);tbody.appendChild(tr);}
+}
+function comprasMostrarAnulados(){
+ const tbody=document.getElementById('comprasAnuladosResultados');tbody.replaceChildren();
+ const all=comprasSectorPedidos.filter(x=>x.estado==='anulado');document.getElementById('comprasAnuladosNumero').textContent=String(all.length);
+ all.forEach(x=>tbody.appendChild(comprasFila({id:x.id,data:x.raw},true)));
+ if(!all.length){const tr=document.createElement('tr'),td=document.createElement('td');td.colSpan=5;td.textContent=sectorActual?'Sin anulados en este sector.':'Selecciona un sector arriba.';tr.appendChild(td);tbody.appendChild(tr);}
+}
+function comprasAbrirEditar(id){
+ const p=comprasPedidosMap.get(id);if(!p){alert('El pedido no está disponible. Actualiza la lista.');return;}
+ comprasDialogoActual={id,base:{...p}};document.getElementById('comprasEditarRef').value=comprasRef(p);document.getElementById('comprasEditarMat').value=comprasMat(p);
+ document.getElementById('comprasEditarInfo').textContent=comprasNombreSector(p.sector)+' · '+estadoTexto(comprasEstado(p));
+ document.getElementById('comprasEditarError').textContent='';document.getElementById('comprasEditarDialog').showModal();
+}
+function comprasAbrirAnular(id){
+ const p=comprasPedidosMap.get(id);if(!p){alert('El pedido no está disponible. Actualiza la lista.');return;}
+ if(comprasEstado(p)==='anulado'){alert('Este pedido ya está anulado.');return;}
+ comprasDialogoActual={id,base:{...p}};document.getElementById('comprasAnularInfo').textContent=comprasRef(p)+' · '+comprasMat(p);
+ document.getElementById('comprasAnularMotivo').value='';document.getElementById('comprasAnularError').textContent='';document.getElementById('comprasAnularDialog').showModal();
+}
+function comprasError(e){return e?.code==='permission-denied'?'No hay permisos de escritura. El pedido no ha cambiado.':e?.code==='unavailable'?'Sin conexión. No se ha guardado nada.':(e?.message||'No se ha podido guardar.');}
+function comprasMismaBase(current,base,fields){return fields.every(k=>JSON.stringify(current[k]??null)===JSON.stringify(base[k]??null));}
+document.getElementById('comprasEditarForm').addEventListener('submit',async e=>{
+ e.preventDefault();const ctx=comprasDialogoActual;if(!ctx)return;
+ const ref=document.getElementById('comprasEditarRef').value.trim(),mat=document.getElementById('comprasEditarMat').value.trim();
+ if(!ref){document.getElementById('comprasEditarError').textContent='Introduce una referencia / OT.';return;}
+ const button=document.getElementById('comprasEditarGuardar');button.disabled=true;button.textContent='Guardando…';
+ try{
+  await db.runTransaction(async tr=>{
+   const doc=db.collection('pedidos').doc(ctx.id),snap=await tr.get(doc);if(!snap.exists)throw Error('Pedido inexistente.');
+   const current=snap.data()||{};
+   if(!comprasMismaBase(current,ctx.base,['referencia','material','estado','comentarioParcial','pedidoFaltante','fechaRecibido']))throw Error('Otra persona ha cambiado este pedido. Cierra y vuelve a abrir para editar la versión actual.');
+   const old=comprasRef(current),oldMat=comprasMat(current);if(old===ref&&oldMat===mat)return;
+   const previous=Array.isArray(current.referenciasAnteriores)?current.referenciasAnteriores.slice():[];
+   if(old&&old!==ref&&!previous.includes(old))previous.push(old);
+   const history=Array.isArray(current.historialCompras)?current.historialCompras.slice():[];
+   history.push({tipo:'edicion',fecha:new Date().toISOString(),referenciaAnterior:old,referenciaNueva:ref,materialAnterior:oldMat,materialNuevo:mat,origen:'panel-compras'});
+   tr.update(doc,{referencia:ref,material:mat,referenciasAnteriores:previous,historialCompras:history});
+  });
+  document.getElementById('comprasEditarDialog').close();comprasDialogoActual=null;
+ }catch(err){document.getElementById('comprasEditarError').textContent=comprasError(err);}
+ finally{button.disabled=false;button.textContent='Guardar cambios';}
+});
+document.getElementById('comprasAnularForm').addEventListener('submit',async e=>{
+ e.preventDefault();const ctx=comprasDialogoActual;if(!ctx)return;
+ const motivo=document.getElementById('comprasAnularMotivo').value.trim();
+ if(!motivo){document.getElementById('comprasAnularError').textContent='El motivo es obligatorio para anular.';document.getElementById('comprasAnularMotivo').focus();return;}
+ const button=document.getElementById('comprasAnularGuardar');button.disabled=true;button.textContent='Guardando…';
+ try{
+  await db.runTransaction(async tr=>{
+   const doc=db.collection('pedidos').doc(ctx.id),snap=await tr.get(doc);if(!snap.exists)throw Error('Pedido inexistente.');
+   const current=snap.data()||{};if(comprasEstado(current)==='anulado')throw Error('El pedido ya se había anulado.');
+   if(!comprasMismaBase(current,ctx.base,['referencia','material','estado','comentarioParcial','pedidoFaltante','fechaRecibido']))throw Error('El pedido ha cambiado mientras lo revisabas. Cierra y vuelve a abrirlo.');
+   const history=Array.isArray(current.historialCompras)?current.historialCompras.slice():[];
+   const fecha=new Date().toLocaleString('es-ES');history.push({tipo:'anulacion',fecha,motivo,origen:'panel-compras'});
+   tr.update(doc,{estado:'anulado',anulado:true,fechaAnulacion:fecha,motivoAnulacion:motivo,historialCompras:history});
+  });
+  document.getElementById('comprasAnularDialog').close();comprasDialogoActual=null;
+ }catch(err){document.getElementById('comprasAnularError').textContent=comprasError(err);}
+ finally{button.disabled=false;button.textContent='Anular y conservar';}
+});
+document.getElementById('comprasEditarCerrar').addEventListener('click',()=>document.getElementById('comprasEditarDialog').close());
+document.getElementById('comprasAnularCerrar').addEventListener('click',()=>document.getElementById('comprasAnularDialog').close());
+['buscarComprasOT','filtrarComprasEstado','filtrarComprasSector'].forEach(id=>document.getElementById(id).addEventListener(id==='buscarComprasOT'?'input':'change',()=>{comprasBusquedaLimite=50;comprasMostrarBusqueda();}));
+document.getElementById('limpiarComprasBusqueda').addEventListener('click',()=>{['buscarComprasOT','filtrarComprasEstado','filtrarComprasSector'].forEach(id=>document.getElementById(id).value='');comprasBusquedaLimite=50;comprasMostrarBusqueda();});
+document.getElementById('comprasMostrarMas').addEventListener('click',()=>{comprasBusquedaLimite+=50;comprasMostrarBusqueda();});
 
   // Llamadas iniciales
   suscribirSectores(); 
