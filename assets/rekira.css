@@ -1,0 +1,41 @@
+.rekira-header {
+  background: #0c1921;
+  color: #fff;
+  flex-wrap: wrap;
+}
+
+.rekira-header .rekira-banner {
+  display: block;
+  width: min(100%, 620px);
+  height: auto;
+  aspect-ratio: 4.8;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+.rekira-header .rekira-panel-label {
+  flex: 1;
+  min-width: 12rem;
+  color: #d3e0e5;
+  font-size: .875rem;
+}
+
+.rekira-header .rekira-compact-icon {
+  display: block;
+  width: 42px;
+  height: 42px;
+  border-radius: 9px;
+}
+
+.rekira-lock-logo {
+  width: 112px;
+  height: 112px;
+  border-radius: 14px;
+  margin-bottom: 16px;
+}
+
+@media (max-width: 760px) {
+  .rekira-header .rekira-panel-label {
+    min-width: 0;
+  }
+}
