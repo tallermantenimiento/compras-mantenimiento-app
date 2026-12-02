@@ -2,11 +2,13 @@
 <html lang="es">
 <head>
   <meta charset="UTF-8">
-  <title>Compras mantenimiento · Panel · IA</title>
+  <title>REKIRA · Solicitudes de material</title>
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <link rel="icon" href="./sklum_icon.ico" type="image/x-icon">
-  <link rel="shortcut icon" href="./sklum_icon.ico" type="image/x-icon">
-  <link rel="apple-touch-icon" href="./sklum_icon.ico">
+  <meta name="theme-color" content="#101820">
+  <link rel="icon" href="./assets/rekira.ico" type="image/x-icon">
+  <link rel="apple-touch-icon" href="./assets/rekira-icon-180.png" sizes="180x180">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="stylesheet" href="./assets/rekira.css">
   <style>
     :root{
       --bg:#f3f4f6; --card:#ffffff; --border:#d1d5db; --accent:#111827;
@@ -16,10 +18,6 @@
     body{background:var(--bg);color:var(--text);}
     
     header{display:flex;align-items:center;gap:12px;padding:10px 18px;border-bottom:1px solid var(--border);background:#111827;color:#fff;}
-    header img{width:40px;height:40px;border-radius:10px;background:#fff;padding:4px;object-fit:contain;}
-    header .title{display:flex;flex-direction:column; flex:1;}
-    header .title span:first-child{font-size:15px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;}
-    header .title span:last-child{font-size:12px;color:#9ca3af;}
     
     .btn-master-lock { background: #374151; border: 1px solid #4b5563; color: #fff; padding: 6px 12px; border-radius: 6px; font-size: 11px; cursor: pointer; display: flex; align-items: center; gap: 6px; transition: background 0.2s;}
     .btn-master-lock:hover { background: #4b5563; }
@@ -512,7 +510,7 @@ main{max-width:1400px;}
 <body>
 
 <div id="masterLockScreen">
-  <img src="./sklum_icon.ico" style="width:70px;border-radius:12px;margin-bottom:20px;background:#fff;padding:6px;">
+  <img class="rekira-lock-logo" src="./assets/rekira-logo.webp" alt="REKIRA" width="112" height="112">
   <h2 style="font-size:20px;margin-bottom:6px;">Panel de Administración</h2>
   <p style="color:#9ca3af;font-size:13px;">Acceso restringido. Introduce la clave maestra.</p>
   <input type="password" id="inputMasterLock" placeholder="CONTRASEÑA">
@@ -520,12 +518,9 @@ main{max-width:1400px;}
   <button id="btnMasterUnlock">Entrar</button>
 </div>
 
-<header>
-  <img src="./sklum_icon.ico" alt="Sklum">
-  <div class="title">
-    <span>Compras mantenimiento</span>
-    <span>Panel de control · Responsable de compras</span>
-  </div>
+<header class="rekira-header">
+  <img class="rekira-banner" src="./assets/rekira-banner.webp" alt="REKIRA · Solicitudes de material · By Roman" width="1800" height="600">
+  <span class="rekira-panel-label">Panel de control · Responsable de compras</span>
   <button id="btnChangeMasterPass" class="btn-master-lock">
     🔒 Cambiar clave
   </button>
@@ -744,14 +739,16 @@ main{max-width:1400px;}
     lock.style.display = 'flex';
 
     configRef.onSnapshot(doc => {
-        if(!doc.exists){
-            configRef.set({password: '1234', pin: 'freebiker'});
+        const data = doc.exists ? doc.data() : {};
+        const remotePass = data.password;
+        const remotePin = data.pin;
+        if(typeof remotePass !== 'string' || !remotePass.trim()){
+            lock.style.display = 'flex';
+            msg.textContent = 'La clave del panel debe estar configurada por un administrador.';
+            btn.onclick = null;
+            if(btnChange) btnChange.onclick = null;
             return;
         }
-
-        const data = doc.data();
-        const remotePass = data.password || '1234';
-        const remotePin = data.pin || 'freebiker'; 
         const localPass = localStorage.getItem('panel_master_key');
 
         if(localPass === remotePass){
@@ -778,6 +775,10 @@ main{max-width:1400px;}
 
         if(btnChange){
             btnChange.onclick = function(){
+                if(typeof remotePin !== 'string' || !remotePin.trim()){
+                    alert('El PIN de propietario debe estar configurado por un administrador.');
+                    return;
+                }
                 const pinAttempt = prompt("⚠️ SEGURIDAD\nIntroduce el PIN de Propietario para autorizar el cambio:");
                 if(pinAttempt === remotePin){
                     const newPass = prompt("PIN Correcto.\nIntroduce la nueva contraseña de acceso para el personal:");
