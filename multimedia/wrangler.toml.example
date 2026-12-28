@@ -4,6 +4,7 @@ compatibility_date = "2026-12-01"
 workers_dev = true
 
 [vars]
+CENTRAL_ORIGIN = "https://tallermantenimiento.github.io"
 FIRESTORE_PROJECT = "REEMPLAZAR_POR_PROYECTO_DE_PRUEBAS"
 
 [[d1_databases]]

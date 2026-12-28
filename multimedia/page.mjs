@@ -1,4 +1,4 @@
-export const page=nonce=>`<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>REKIRA · Archivos del pedido</title><style nonce="${nonce}">
+export const page=(nonce,centralOrigin='')=>`<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>REKIRA · Archivos del pedido</title><style nonce="${nonce}">
 *{box-sizing:border-box}body{margin:0;background:#111b23;color:#f1f5f9;font:16px system-ui,sans-serif}main{max-width:760px;margin:auto;padding:20px}header{border-bottom:1px solid #334155;padding:16px 0;margin-bottom:20px}header strong{color:#52d5ce;letter-spacing:2px;font-size:24px}h1{font-size:23px;margin:12px 0}h2{font-size:17px}p,small{color:#b4c3ce}section,article{background:#1b2933;border:1px solid #344752;border-radius:12px;padding:16px;margin:12px 0}button,label.pick{display:inline-block;background:#207f7d;color:white;border:0;border-radius:8px;padding:12px 16px;font:inherit;cursor:pointer;margin:4px 4px 4px 0}button.secondary,label.secondary{background:#334653}button.danger{background:#7d3036}button:disabled{opacity:.5;cursor:default}input[type=password]{width:100%;padding:12px;color:#fff;background:#101b22;border:1px solid #526672;border-radius:8px;font-size:16px}input[type=file]{position:absolute;width:1px;height:1px;opacity:0}label.pick:focus-within{outline:2px solid #52d5ce}#status{white-space:pre-wrap;min-height:1.5em;color:#93e5df}#status.error{color:#fca5a5}progress{width:100%}img,video{max-width:100%;max-height:70vh;display:block;margin:10px auto}article h3{margin:0 0 6px;font-size:16px;overflow-wrap:anywhere}article p{margin:5px 0;overflow-wrap:anywhere}#files{margin-top:16px}[hidden]{display:none!important}.toolbar{display:flex;flex-wrap:wrap;align-items:center}.muted{color:#aab8c5}#queue{list-style:none;padding:0}#queue li{padding:7px;overflow-wrap:anywhere}
 </style></head><body><main><header><strong>REKIRA</strong> <span class="muted">· Multimedia</span></header><h1>Archivos del pedido</h1><p id="context"></p>
 <section id="login"><h2>Acceso multimedia</h2><p>Introduce tu clave de multimedia. No es el PIN del sector.</p><input id="key" type="password" autocomplete="off" placeholder="Clave de acceso"><label><input id="remember" type="checkbox"> Recordar en este dispositivo privado</label><br><button id="enter">Entrar</button></section>
@@ -7,6 +7,7 @@ export const page=nonce=>`<!doctype html><html lang="es"><head><meta charset="ut
 <label class="pick">Vídeo<input type="file" id="video" accept="video/mp4,video/quicktime,video/webm" capture="environment"></label>
 <label class="pick secondary">Galería<input type="file" id="gallery" accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime,video/webm" multiple></label></div>
 <ul id="queue"></ul><button id="send" disabled>Enviar archivos</button><progress id="progress" hidden></progress></section>
+<section id="archive" hidden><h2>Confirmar entrega</h2><p id="archiveSummary">Comprobando archivos adjuntos…</p><div id="archiveChoices" hidden><button id="archiveDelete" class="danger">Entregar y eliminar multimedia</button><button id="archiveKeep">Entregar y conservar multimedia</button></div><button id="archiveCancel" class="secondary">Cancelar</button><button id="archiveRetry" hidden>Reintentar finalización</button></section>
 <section id="central" hidden><div class="toolbar"><h2>Adjuntos e historial</h2><button id="refresh" class="secondary">Actualizar</button></div><div id="files"></div></section>
 <p id="status" role="status" aria-live="polite"></p><button id="logout" class="secondary" hidden>Cerrar acceso multimedia</button><button id="finish" class="secondary">Volver a REKIRA</button>
 <script nonce="${nonce}">
@@ -14,6 +15,10 @@ export const page=nonce=>`<!doctype html><html lang="es"><head><meta charset="ut
 const $=id=>document.getElementById(id);
 const query=new URLSearchParams(location.hash.slice(1)),sector=query.get('sector')||'',order=query.get('pedido')||'',mode=query.get('mode')||'terminal';
 const valid=/^[A-Za-z0-9_-]{1,120}$/;
+const configuredOrigin=${JSON.stringify(centralOrigin).replace(/</g,'\\u003c')},archiveMode=query.get('action')==='archive',operation=query.get('operation')||'',openerOrigin=query.get('origin')||'';
+let choice=null,committed=false,archiveBusy=false;
+const archiveValid=()=>archiveMode&&mode==='central'&&!!window.opener&&configuredOrigin===openerOrigin&&/^https?:/.test(openerOrigin)&&/^[0-9a-f-]{36}$/i.test(operation);
+
 let secret='',session=null,queue=[],busy=false,urls=new Set(),offset=0;
 const status=(msg,err=false)=>{$('status').textContent=msg;$('status').classList.toggle('error',err)};
 const api='/api/orders/'+encodeURIComponent(sector)+'/'+encodeURIComponent(order);
@@ -26,14 +31,39 @@ async function request(path,options={}){
  if(!response.ok){let msg='Error '+response.status;try{msg=(await response.json()).error||msg}catch{}if(response.status===401){sessionStorage.removeItem('rekira-media-'+mode);localStorage.removeItem('rekira-media-'+mode);reset();}throw Error(msg)}
  return response;
 }
-function reset(){secret='';session=null;revoke();$('files').replaceChildren();$('login').hidden=false;$('upload').hidden=true;$('central').hidden=true;$('logout').hidden=true;$('key').value=''}
+function reset(){secret='';session=null;revoke();$('files').replaceChildren();$('login').hidden=false;$('upload').hidden=true;$('central').hidden=true;$('archive').hidden=true;$('logout').hidden=true;$('key').value=''}
 async function login(key,quiet=false){
  if(!valid.test(sector)||!valid.test(order)||!['central','terminal'].includes(mode)){status('Enlace de pedido incorrecto.',true);return}
  secret=key;try{session=await(await request('/api/session')).json();
  if(session.role!==mode||(mode==='terminal'&&session.sector!==sector))throw Error('Esta clave no permite acceder desde este enlace.');
- sessionStorage.setItem('rekira-media-'+mode,key);if($('remember').checked)localStorage.setItem('rekira-media-'+mode,key);$('key').value='';$('login').hidden=true;$('upload').hidden=false;$('logout').hidden=false;$('central').hidden=!isCentral();status('Acceso autorizado.');if(isCentral())await list();
+ sessionStorage.setItem('rekira-media-'+mode,key);if($('remember').checked)localStorage.setItem('rekira-media-'+mode,key);$('key').value='';$('login').hidden=true;$('upload').hidden=archiveMode;$('logout').hidden=false;$('central').hidden=archiveMode||!isCentral();status('Acceso autorizado.');if(archiveMode){if(!archiveValid())throw Error('Abre la confirmación desde Central.');$('archive').hidden=false;await archiveCheck()}else if(isCentral())await list();
  }catch(e){reset();if(!quiet)status(e.message,true)}
 }
+async function archiveCheck(){
+ try{const data=await(await request(api+'?action=archive')).json();$('archiveSummary').textContent=data.count?'Este pedido contiene '+data.count+' archivo(s) o cargas en curso · '+(data.bytes/1048576).toFixed(2)+' MB. ¿Deseas conservarlos en el histórico?':'No contiene archivos multimedia.';if(!data.count)archiveChoose('none');else $('archiveChoices').hidden=false}
+ catch(e){status(e.message,true)}
+}
+function archiveChoose(decision){
+ if(archiveBusy||!archiveValid())return;
+ choice=decision;archiveBusy=true;$('archiveChoices').hidden=true;$('archiveCancel').disabled=true;status('Guardando entrega…');
+ window.opener.postMessage({type:'rekira-archive-choice',operation,sector,order,decision},openerOrigin);
+}
+async function archiveFinalize(){
+ if(!committed||!choice)return;
+ $('archiveRetry').hidden=true;
+ try{const result=await(await request(api+'?action=archive',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({decision:choice,operation})})).json();
+ if(choice==='none'&&result.remaining)throw Error('Se añadieron archivos durante la entrega. Revisa multimedia desde el histórico.');
+ status(choice==='delete'?'Pedido entregado. Multimedia eliminada; historial conservado.':'Pedido entregado. '+(choice==='keep'?'Multimedia conservada.':'Sin archivos multimedia.'));
+ window.opener.postMessage({type:'rekira-archive-complete',operation,sector,order},openerOrigin);window.close();
+ }catch(e){status('Pedido entregado. '+e.message+' Puedes reintentar o revisar desde el histórico.',true);$('archiveRetry').hidden=false;}
+}
+window.addEventListener('message',e=>{
+ if(!archiveValid()||e.origin!==openerOrigin||e.source!==window.opener||e.data?.operation!==operation)return;
+ if(e.data.type==='rekira-archive-saved'&&choice&&!committed){committed=true;archiveFinalize()}
+ if(e.data.type==='rekira-archive-error'){archiveBusy=false;choice=null;$('archiveChoices').hidden=false;$('archiveCancel').disabled=false;status('No se guardó la entrega. No se ha eliminado ningún archivo.',true)}
+});
+$('archiveDelete').onclick=()=>archiveChoose('delete');$('archiveKeep').onclick=()=>archiveChoose('keep');$('archiveRetry').onclick=archiveFinalize;
+$('archiveCancel').onclick=()=>{if(!archiveBusy)window.close()};
 function drawQueue(){const root=$('queue');root.replaceChildren();for(const item of queue){const li=element('li',item.file.name+' · '+(item.file.size/1048576).toFixed(2)+' MB ');const b=button('Quitar',()=>{queue=queue.filter(x=>x!==item);drawQueue()},'secondary');b.disabled=busy;li.append(b);root.append(li)}$('send').disabled=busy||!queue.length}
 function select(files){
  if(busy)return;let errors=[];

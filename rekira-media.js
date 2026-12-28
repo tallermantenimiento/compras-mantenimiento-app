@@ -46,5 +46,34 @@
     const b=document.createElement('button');b.type='button';b.className=mode==='terminal'?'btn-mini':'btn-sm';b.textContent=mode==='terminal'?'📎 Adjuntar':'📎 Adjuntos';b.title=mode==='terminal'?'Enviar archivos a Central':'Consultar o añadir archivos (solo Central)';
     b.addEventListener('click',()=>open(sector,id,mode));root.append(b);
   }
-  window.RekiraMedia=Object.freeze({available:!!base,prepare,open,form,addButton});
+  function deliver(sector,id,save){
+    if(!base)return Promise.resolve(save(null,null));
+    if(!valid.test(sector)||!valid.test(id))return Promise.reject(Error('Pedido no válido.'));
+    const operation=crypto.randomUUID();
+    const target=base+'/#'+new URLSearchParams({sector,pedido:id,mode:'central',action:'archive',operation,origin:location.origin}).toString();
+    const popup=window.open(target,'_blank','popup,width=720,height=700');
+    if(!popup)return Promise.reject(Error('Permite ventanas emergentes para confirmar la entrega.'));
+    return new Promise((resolve,reject)=>{
+      let saved=false,saving=false,finished=false;
+      const clean=()=>{clearInterval(timer);window.removeEventListener('message',onMessage)};
+      const onMessage=async e=>{
+        if(e.origin!==base||e.source!==popup||e.data?.operation!==operation||e.data?.sector!==sector||e.data?.order!==id)return;
+        if(e.data.type==='rekira-archive-choice'&&!saved&&!saving&&['keep','delete','none'].includes(e.data.decision)){
+          saving=true;
+          try{await save(e.data.decision,operation);saved=true;popup.postMessage({type:'rekira-archive-saved',operation},base)}
+          catch(err){popup.postMessage({type:'rekira-archive-error',operation},base)}
+          finally{saving=false;}
+        }
+        if(e.data.type==='rekira-archive-complete'&&saved){finished=true;clean();resolve(true)}
+      };
+      window.addEventListener('message',onMessage);
+      const timer=setInterval(()=>{if(popup.closed&&!saving&&!finished){clean();if(saved){alert('Entrega guardada. Si la gestión de multimedia no se completó, revisa los adjuntos desde el histórico.');resolve(true)}else resolve(false)}},500);
+    });
+  }
+  function reviewButton(root,sector,id,save){
+    if(!base||!root)return;
+    const b=document.createElement('button');b.type='button';b.className='btn-sm';b.textContent='Revisar multimedia';b.title='Resolver conservación o eliminación al entregar';
+    b.onclick=()=>deliver(sector,id,save).catch(e=>alert(e.message));root.append(b);
+  }
+  window.RekiraMedia=Object.freeze({available:!!base,prepare,open,form,addButton,deliver,reviewButton});
 })();

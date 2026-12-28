@@ -41,6 +41,7 @@ async function verifyOrder(env,sector,id){
  requireThat(res.ok,503,'No se pudo verificar el pedido.');
  const order=await res.json();
  requireThat(order.fields?.sector?.stringValue===sector,403,'El pedido no pertenece a ese sector.');
+ return {state:order.fields?.estado?.stringValue||'pendiente',decision:order.fields?.mediaArchiveDecision?.stringValue||'',operation:order.fields?.mediaArchiveOperation?.stringValue||''};
 }
 function checkMime(m,b){
  const s=(a,n)=>String.fromCharCode(...b.slice(a,a+n)),eq=(...a)=>a.every((x,i)=>b[i]===x);
@@ -62,7 +63,7 @@ export function makeHandler({verify=verifyOrder}={}){
    const url=new URL(req.url);
    if(req.method==='GET'&&url.pathname==='/'){
     const nonce=crypto.randomUUID().replaceAll('-','');
-    return new Response(page(nonce),{headers:{...baseHeaders,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; script-src 'nonce-"+nonce+"'; style-src 'nonce-"+nonce+"'; connect-src 'self'; img-src blob:; media-src blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"}});
+    return new Response(page(nonce,env.CENTRAL_ORIGIN||''),{headers:{...baseHeaders,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; script-src 'nonce-"+nonce+"'; style-src 'nonce-"+nonce+"'; connect-src 'self'; img-src blob:; media-src blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"}});
    }
    if(!url.pathname.startsWith('/api/'))return json({error:'No encontrado.'},404);
    requireThat(!req.headers.get('Origin')||req.headers.get('Origin')===url.origin,403,'Origen no autorizado.');
@@ -80,7 +81,8 @@ export function makeHandler({verify=verifyOrder}={}){
    const owner=item=>item&&item.actor===user.actor&&item.role===user.role;
    const now=new Date().toISOString();
    if(req.method==='POST'&&id&&part===undefined){
-    await verify(env,sector,order);
+    const verified=await verify(env,sector,order);
+    requireThat(verified?.state!=='entregado',409,'El pedido ya está entregado. No admite nuevos archivos.');
     const raw=await readBounded(req,2048);
     let meta;try{meta=JSON.parse(new TextDecoder().decode(raw));}catch{throw new HttpError(400,'Metadatos no válidos.');}
     const mime=meta.mime;
@@ -122,6 +124,25 @@ export function makeHandler({verify=verifyOrder}={}){
     return json({ok:true,id});
    }
    requireThat(user.role==='central',403,'Solo Central puede consultar los archivos.');
+   if(!id&&part===undefined&&url.searchParams.get('action')==='archive'){
+    if(req.method==='GET'){
+     const verified=await verify(env,sector,order);
+     const summary=await db.prepare('SELECT count(*) AS count,coalesce(sum(bytes),0) AS bytes FROM media WHERE sector=? AND order_id=? AND deleted_at IS NULL').bind(sector,order).first();
+     return json({count:summary.count,bytes:summary.bytes,state:verified?.state||'pendiente'});
+    }
+    if(req.method==='POST'){
+     let data;try{data=JSON.parse(new TextDecoder().decode(await readBounded(req,2048)));}catch(e){if(e instanceof HttpError)throw e;throw new HttpError(400,'Decisión incorrecta.');}
+     requireThat(['keep','delete','none'].includes(data?.decision)&&UUID.test(data?.operation||''),400,'Decisión incorrecta.');
+     const verified=await verify(env,sector,order);
+     requireThat(verified?.state==='entregado'&&verified?.decision===data.decision&&verified?.operation===data.operation,409,'Primero debe confirmarse la entrega del pedido desde Central.');
+     if(data.decision==='delete'){
+      await db.batch([db.prepare('DELETE FROM media_chunks WHERE media_id IN (SELECT id FROM media WHERE sector=? AND order_id=? AND deleted_at IS NULL)').bind(sector,order),db.prepare('UPDATE media SET deleted_at=?,deleted_by=? WHERE sector=? AND order_id=? AND deleted_at IS NULL').bind(now,'Entrega: '+user.actor,sector,order)]);
+     }
+     const remaining=await db.prepare('SELECT count(*) AS count FROM media WHERE sector=? AND order_id=? AND deleted_at IS NULL').bind(sector,order).first();
+     return json({ok:true,decision:data.decision,remaining:remaining.count});
+    }
+    return json({error:'Operación no admitida.'},405);
+   }
    if(req.method==='GET'&&!id&&part===undefined){
     const offset=Number(url.searchParams.get('offset')||0);requireThat(Number.isSafeInteger(offset)&&offset>=0&&offset<=1000000,400,'Página incorrecta.');
     const rows=await db.prepare('SELECT '+publicFields+' FROM media WHERE sector=? AND order_id=? AND (ready=1 OR deleted_at IS NOT NULL) ORDER BY created_at DESC,id DESC LIMIT 101 OFFSET ?').bind(sector,order,offset).all();

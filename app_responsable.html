@@ -75,8 +75,8 @@
   <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-auth-compat.js"></script>
   <script src="firebase-config.js"></script>
-  <script src="./rekira-media-config.js?v=R01"></script>
-  <script src="./rekira-media.js?v=R01"></script>
+  <script src="./rekira-media-config.js?v=R02"></script>
+  <script src="./rekira-media.js?v=R02"></script>
 </head>
 <body>
 
@@ -313,7 +313,7 @@
           )+'\
         </div>\
       </div>';
-    RekiraMedia.addButton(card.querySelector('.pedido-footer > div'),sectorSlug,p.id,'terminal');
+    if(esPend)RekiraMedia.addButton(card.querySelector('.pedido-footer > div'),sectorSlug,p.id,'terminal');
     return card;
   }
 

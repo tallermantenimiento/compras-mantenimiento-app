@@ -32,3 +32,12 @@
 
 ## Referencia de respaldo
 Rama `respaldo-rekira-20261228`, commit base `df37725f1f965b3da7cc395dc9386f108f46eb1e`. No modificar `main` durante las pruebas.
+
+## R02 — Entrega y archivado de multimedia
+- Pulsar Entregado en Central consulta el número de archivos activos/reservados. Si hay adjuntos, pide conservar o eliminar; Cancelar no altera el pedido. Si no hay, continúa sin pedir decisión adicional.
+- El Worker solicita la decisión en su ventana autenticada. Central comprueba origen, ventana, pedido y UUID de operación antes de guardar el estado y la decisión en Firestore. No transfiere claves multimedia a la página antigua.
+- El servidor consulta Firestore mediante su cuenta de solo lectura y solo admite finalizar la eliminación si la entrega y la misma decisión/operación están confirmadas. Borrado en una transacción D1, historial de nombre/autor/fecha y actor de entrega conservado.
+- Un error al guardar la entrega nunca borra archivos. Si falla D1 tras guardar la entrega, se puede reintentar o abrir Revisar multimedia desde el histórico. No es una transacción atómica entre Firebase y D1.
+- Entregas marcadas por la terminal: conservan los adjuntos hasta que Central decida en Revisar multimedia. La terminal no tiene permisos de lectura ni borrado. No se admiten nuevas cargas sobre pedidos entregados; Central puede devolver el pedido a pendiente si necesita adjuntar más.
+- Configurar CENTRAL_ORIGIN en el Worker con el origen HTTPS exacto de la Central (sin ruta ni barra final). Conservar las pruebas de aislamiento y hacer QA de ventana emergente, móvil, errores/reintentos y datos reales antes de activar.
+- Se han aprobado 14 pruebas del servidor con SQLite simulado; la integración Firebase/Cloudflare de producción y la interfaz de navegador aún requieren validación.
