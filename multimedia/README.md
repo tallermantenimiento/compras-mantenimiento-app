@@ -1,4 +1,8 @@
-# REKIRA Multimedia R01 — candidata, no producción
+# REKIRA Multimedia R03 — candidata, no producción
+
+**R03 sustituye la configuración de despliegue R02.** Consultar DEPLOY.md. La cuenta de servicio y los pasos R01/R02 descritos como antecedentes no se utilizan en R03.
+
+R03 usa lectura REST de un pedido concreto sujeta a las reglas existentes de Firestore; el modo está deshabilitado hasta comprobar autorización. Si el acceso se deniega, no se intenta otra vía. El Worker no cambia reglas ni pedidos. Pruebas automáticas: 19/19 en SQLite y respuestas Firestore simuladas; falta verificar el acceso real y los dispositivos. Una vez vinculados los adjuntos, el identificador de pedido queda asociado a ese sector, incluso si se eliminan. La entrega durante una carga bloquea su finalización. Los roles del Worker no dependen del PIN del navegador.
 
 ## Alcance
 - Operario: adjuntar al crear un pedido o desde un pedido existente; sin permisos de lectura, descarga, consulta, historial ni borrado.

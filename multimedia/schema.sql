@@ -16,3 +16,9 @@ CREATE TRIGGER IF NOT EXISTS media_quota BEFORE INSERT ON media BEGIN
  SELECT CASE WHEN (SELECT count(*) FROM media WHERE sector=NEW.sector AND order_id=NEW.order_id AND deleted_at IS NULL)>=8
  THEN RAISE(ABORT,'quota_order') END;
 END;
+
+CREATE INDEX IF NOT EXISTS media_order_id ON media(order_id,sector);
+CREATE TRIGGER IF NOT EXISTS media_order_sector BEFORE INSERT ON media BEGIN
+ SELECT CASE WHEN EXISTS (SELECT 1 FROM media WHERE order_id=NEW.order_id AND sector<>NEW.sector)
+ THEN RAISE(ABORT,'order_sector_mismatch') END;
+END;

@@ -1,47 +1,37 @@
 // Initial backend provisioning only. No writes to Firebase, GitHub Pages or other Workers.
 import {readFileSync} from 'node:fs';
-import {createHash,sign} from 'node:crypto';
+import {createHash} from 'node:crypto';
+import {makeOrderVerifier} from './worker.mjs';
 import assert from 'node:assert/strict';
-const NAME='rekira-multimedia-r02', PROJECT='compras-mantenimiento-app', ORIGIN='https://tallermantenimiento.github.io';
-const required=['CLOUDFLARE_API_TOKEN','CLOUDFLARE_ACCOUNT_ID','FIRESTORE_SERVICE_ACCOUNT_JSON','REKIRA_MEDIA_CREDENTIALS_JSON'];
+const NAME='rekira-multimedia-r03', D1_NAME='rekira-multimedia-r02', ORIGIN='https://tallermantenimiento.github.io';
+const required=['CLOUDFLARE_API_TOKEN','CLOUDFLARE_ACCOUNT_ID','REKIRA_VERIFICATION_ORDER_JSON','REKIRA_MEDIA_CREDENTIALS_JSON'];
 class SafeError extends Error {}
 function valid(ok,why){if(!ok)throw new SafeError(why)}
 function settings(env){
  for(const key of required)valid(typeof env[key]==='string'&&env[key].trim().length>0,'Falta configurar el secreto '+key);
  valid(/^[a-f0-9]{32}$/i.test(env.CLOUDFLARE_ACCOUNT_ID),'Identificador de cuenta Cloudflare inválido');
- let service,users;try{service=JSON.parse(env.FIRESTORE_SERVICE_ACCOUNT_JSON);users=JSON.parse(env.REKIRA_MEDIA_CREDENTIALS_JSON)}catch{throw Error('Los secretos JSON no tienen formato válido')}
- valid(service.project_id===PROJECT&&service.client_email&&service.private_key,'La identidad de servicio no pertenece al proyecto REKIRA');
+ let sample,users;try{sample=JSON.parse(env.REKIRA_VERIFICATION_ORDER_JSON);users=JSON.parse(env.REKIRA_MEDIA_CREDENTIALS_JSON)}catch{throw Error('Los secretos JSON no tienen formato válido')}
+ valid(sample&&/^[A-Za-z0-9_-]{1,120}$/.test(sample.sector||'')&&/^[A-Za-z0-9_-]{1,120}$/.test(sample.order||''),'Pedido de verificación explícito inválido');
  valid(Array.isArray(users)&&users.length>=2,'Se requieren credenciales de Central y terminal');
- const records={},tokens=new Set(),roles=new Set();
+ const records={},tokens=new Set(),roles=new Set(),actors=new Set();
  for(const user of users){
   valid(user&&['central','terminal'].includes(user.role)&&typeof user.actor==='string'&&user.actor.length>0&&user.actor.length<=100,'Identidad multimedia incorrecta');
   valid(typeof user.token==='string'&&/^[A-Za-z0-9_-]{43,128}$/.test(user.token)&&!tokens.has(user.token),'Token multimedia repetido o inválido (mínimo 43 caracteres aleatorios)');
   if(user.role==='terminal')valid(typeof user.sector==='string'&&/^[A-Za-z0-9_-]{1,120}$/.test(user.sector),'Sector multimedia incorrecto');
-  tokens.add(user.token);roles.add(user.role);
+  valid(!actors.has(user.actor),'Identidades multimedia deben ser únicas');actors.add(user.actor);tokens.add(user.token);roles.add(user.role);
   records[createHash('sha256').update(user.token).digest('hex')]={role:user.role,actor:user.actor,...(user.role==='terminal'?{sector:user.sector}:{})};
  }
  valid(roles.has('central')&&roles.has('terminal'),'Se requieren ambos roles');
- return {account:env.CLOUDFLARE_ACCOUNT_ID,token:env.CLOUDFLARE_API_TOKEN,service,users,records};
-}
-const b64=x=>Buffer.from(JSON.stringify(x)).toString('base64url');
-async function firebaseSample(service){
- const now=Math.floor(Date.now()/1000),jwt=b64({alg:'RS256',typ:'JWT'})+'.'+b64({iss:service.client_email,scope:'https://www.googleapis.com/auth/datastore',aud:'https://oauth2.googleapis.com/token',iat:now,exp:now+3600});
- const assertion=jwt+'.'+sign('RSA-SHA256',Buffer.from(jwt),service.private_key).toString('base64url');
- const oauth=await fetch('https://oauth2.googleapis.com/token',{method:'POST',body:new URLSearchParams({grant_type:'urn:ietf:params:oauth:grant-type:jwt-bearer',assertion})});
- valid(oauth.ok,'Firebase: no se pudo autenticar la cuenta de solo lectura');
- const access=(await oauth.json()).access_token;
- const r=await fetch('https://firestore.googleapis.com/v1/projects/'+PROJECT+'/databases/(default)/documents/pedidos?pageSize=1',{headers:{Authorization:'Bearer '+access}});
- valid(r.ok,'Firebase: no se puede leer la colección pedidos');
- const d=(await r.json()).documents?.[0],sector=d?.fields?.sector?.stringValue,order=d?.name?.split('/').pop();
- valid(/^[A-Za-z0-9_-]{1,120}$/.test(sector||'')&&/^[A-Za-z0-9_-]{1,120}$/.test(order||''),'Firebase: se necesita un pedido existente válido para verificar la integración');
- return {sector,order};
+ return {account:env.CLOUDFLARE_ACCOUNT_ID,token:env.CLOUDFLARE_API_TOKEN,sample,users,records};
 }
 async function run(){
  valid(process.env.GITHUB_ACTIONS==='true','Ejecutar solo en GitHub Actions');
- valid(readFileSync(new URL('./deploy-request.txt',import.meta.url),'utf8').trim()==='REKIRA_FREE_CONFIRMED','Falta confirmación de capacidad gratuita');
+ valid(readFileSync(new URL('./deploy-request.txt',import.meta.url),'utf8').trim()==='REKIRA_R03_FREE_AND_CLIENT_READ_AUTHORIZED','Falta confirmación de capacidad gratuita');
  const cfg=settings(process.env);
  // No Cloudflare writes before credential verification.
- const sample=await firebaseSample(cfg.service);
+ const sample=cfg.sample;
+ // A single explicitly authorized read, through existing rules. No other access path.
+ try{await makeOrderVerifier()({FIRESTORE_READ_MODE:'existing-client-rules'},sample.sector,sample.order)}catch{throw new SafeError('Firebase: las reglas actuales no permiten verificar el pedido indicado. Detenido antes de tocar Cloudflare.');}
  const root='https://api.cloudflare.com/client/v4/accounts/'+cfg.account;
  async function cf(path,{method='GET',body}={}){
   const multipart=body instanceof FormData;
@@ -54,12 +44,12 @@ async function run(){
  valid(/^[a-z0-9-]+$/.test(sub||''),'Cloudflare: cuenta sin subdominio workers.dev');
  const scripts=await cf('/workers/scripts');
  valid(Array.isArray(scripts),'Cloudflare: no se pudo comprobar inventario de Workers');
- valid(!scripts.some(x=>x.id===NAME||x.name===NAME),'Ya existe el Worker con el nombre previsto. No se sobrescribe automáticamente; revisar el despliegue anterior.');
- let matches=(await cf('/d1/database?name='+NAME+'&per_page=100')).filter(x=>x.name===NAME);
+ valid(!scripts.some(x=>[NAME,D1_NAME].includes(x.id)||[NAME,D1_NAME].includes(x.name)),'Ya existe el Worker con el nombre previsto. No se sobrescribe automáticamente; revisar el despliegue anterior.');
+ let matches=(await cf('/d1/database?name='+D1_NAME+'&per_page=100')).filter(x=>x.name===D1_NAME);
  valid(matches.length<=1,'Cloudflare: nombre de D1 ambiguo');
  const db=matches[0];
  valid(db?.uuid==='bf2c631d-8037-4ad5-a101-5de010206708','No se encuentra la D1 de REKIRA creada y verificada en el panel. No se crea otra.');
- valid(db.name===NAME&&/^[0-9a-f-]{36}$/i.test(db.uuid||''),'Cloudflare: D1 no identificada');
+ valid(db.name===D1_NAME&&/^[0-9a-f-]{36}$/i.test(db.uuid||''),'Cloudflare: D1 no identificada');
  const query=async sql=>{
   const r=await cf('/d1/database/'+db.uuid+'/query',{method:'POST',body:{sql}});
   valid(Array.isArray(r)&&r.every(x=>x.success),'Cloudflare: consulta D1 fallida');
@@ -75,8 +65,7 @@ async function run(){
  form.append('metadata',new Blob([JSON.stringify({main_module:'worker.mjs',compatibility_date:'2026-12-01',bindings:[
   {type:'d1',name:'MEDIA',id:db.uuid},
   {type:'plain_text',name:'CENTRAL_ORIGIN',text:ORIGIN},
-  {type:'plain_text',name:'FIRESTORE_PROJECT',text:PROJECT},
-  {type:'secret_text',name:'FIRESTORE_SERVICE_ACCOUNT_JSON',text:JSON.stringify(cfg.service)},
+  {type:'plain_text',name:'FIRESTORE_READ_MODE',text:'existing-client-rules'},
   {type:'secret_text',name:'MEDIA_KEYS_JSON',text:JSON.stringify(cfg.records)}
  ]})],{type:'application/json'}));
  for(const name of ['worker.mjs','page.mjs'])form.append(name,new Blob([readFileSync(new URL('./'+name,import.meta.url))],{type:'application/javascript+module'}),name);

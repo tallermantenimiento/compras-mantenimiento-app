@@ -5,7 +5,6 @@ const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}
 const enc=new TextEncoder();
 const hex=bytes=>Array.from(new Uint8Array(bytes),x=>x.toString(16).padStart(2,'0')).join('');
 const hash=async b=>hex(await crypto.subtle.digest('SHA-256',typeof b==='string'?enc.encode(b):b));
-const b64url=b=>btoa(String.fromCharCode(...new Uint8Array(b))).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');
 const baseHeaders={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY'};
 function json(body,status=200){return Response.json(body,{status,headers:baseHeaders});}
 class HttpError extends Error{constructor(status,msg){super(msg);this.status=status;}}
@@ -19,30 +18,27 @@ async function authorize(req,env){
  if(entry.role==='terminal')requireThat(IDENT.test(entry.sector||''),401,'Sector no autorizado.');
  return entry;
 }
-let oauthCache=null;
-async function googleToken(env){
- const cfg=JSON.parse(env.FIRESTORE_SERVICE_ACCOUNT_JSON||'null');
- requireThat(cfg?.client_email&&cfg?.private_key&&env.FIRESTORE_PROJECT,503,'Falta configurar la verificación de pedidos.');
- if(oauthCache?.email===cfg.client_email&&oauthCache.until>Date.now())return oauthCache.token;
- const now=Math.floor(Date.now()/1000), header=b64url(enc.encode(JSON.stringify({alg:'RS256',typ:'JWT'}))), payload=b64url(enc.encode(JSON.stringify({iss:cfg.client_email,scope:'https://www.googleapis.com/auth/datastore',aud:'https://oauth2.googleapis.com/token',iat:now,exp:now+3600})));
- const pk=Uint8Array.from(atob(cfg.private_key.replace(/-----[^-]+-----|\s/g,'')),c=>c.charCodeAt(0));
- const key=await crypto.subtle.importKey('pkcs8',pk,{name:'RSASSA-PKCS1-v1_5',hash:'SHA-256'},false,['sign']);
- const assertion=header+'.'+payload+'.'+b64url(await crypto.subtle.sign('RSASSA-PKCS1-v1_5',key,enc.encode(header+'.'+payload)));
- const res=await fetch('https://oauth2.googleapis.com/token',{method:'POST',body:new URLSearchParams({grant_type:'urn:ietf:params:oauth:grant-type:jwt-bearer',assertion})});
- requireThat(res.ok,503,'No se pudo verificar el pedido.');
- const token=await res.json();requireThat(token.access_token,503,'No se pudo verificar el pedido.');
- oauthCache={email:cfg.client_email,token:token.access_token,until:Date.now()+Math.max(0,Number(token.expires_in||0)-60)*1000};
- return oauthCache.token;
+// R03: only the normal Firestore client dataplane; existing Security Rules apply.
+export function makeOrderVerifier(fetcher=fetch){
+ return async function verifyOrder(env,sector,id){
+  requireThat(env.FIRESTORE_READ_MODE==='existing-client-rules',503,'Verificación de pedidos no habilitada.');
+  requireThat(IDENT.test(sector)&&IDENT.test(id),400,'Pedido no válido.');
+  const project='compras-mantenimiento-app';
+  const name='projects/'+project+'/databases/(default)/documents/pedidos/'+id;
+  const url=new URL('https://firestore.googleapis.com/v1/'+name);
+  for(const field of ['sector','estado','mediaArchiveDecision','mediaArchiveOperation'])url.searchParams.append('mask.fieldPaths',field);
+  const res=await fetcher(url.toString(),{method:'GET',redirect:'error',headers:{Accept:'application/json'},signal:AbortSignal.timeout(8000)});
+  if(res.status===404)throw new HttpError(404,'Pedido no encontrado. Espera a que se sincronice y reintenta.');
+  // Never retry with another identity, impersonate a browser, or change rules.
+  requireThat(res.ok,503,'La política actual de Firebase no permite verificar el pedido.');
+  const order=await res.json();
+  requireThat(order.name===name&&order.fields?.sector?.stringValue===sector,403,'El pedido no pertenece a ese sector.');
+  const state=order.fields?.estado?.stringValue;
+  requireThat(['pendiente','pedido','recibido','entregado'].includes(state),409,'Estado del pedido no verificable.');
+  return {state,decision:order.fields?.mediaArchiveDecision?.stringValue||'',operation:order.fields?.mediaArchiveOperation?.stringValue||''};
+ };
 }
-async function verifyOrder(env,sector,id){
- const token=await googleToken(env);
- const res=await fetch('https://firestore.googleapis.com/v1/projects/'+encodeURIComponent(env.FIRESTORE_PROJECT)+'/databases/(default)/documents/pedidos/'+encodeURIComponent(id),{headers:{Authorization:'Bearer '+token}});
- if(res.status===404)throw new HttpError(404,'Pedido no encontrado. Espera a que se sincronice y reintenta.');
- requireThat(res.ok,503,'No se pudo verificar el pedido.');
- const order=await res.json();
- requireThat(order.fields?.sector?.stringValue===sector,403,'El pedido no pertenece a ese sector.');
- return {state:order.fields?.estado?.stringValue||'pendiente',decision:order.fields?.mediaArchiveDecision?.stringValue||'',operation:order.fields?.mediaArchiveOperation?.stringValue||''};
-}
+const verifyOrder=makeOrderVerifier();
 function checkMime(m,b){
  const s=(a,n)=>String.fromCharCode(...b.slice(a,a+n)),eq=(...a)=>a.every((x,i)=>b[i]===x);
  return m==='image/jpeg'?eq(255,216,255):m==='image/png'?eq(137,80,78,71,13,10,26,10):m==='image/webp'?s(0,4)==='RIFF'&&s(8,4)==='WEBP':m==='video/mp4'||m==='video/quicktime'?s(4,4)==='ftyp':m==='video/webm'?eq(26,69,223,163):false;
@@ -95,7 +91,7 @@ export function makeHandler({verify=verifyOrder}={}){
     const same=x=>owner(x)&&!x.deleted_at&&x.name===name&&x.mime===mime&&x.bytes===size;
     if(old){requireThat(same(old),409,'Identificador ya utilizado.');return json({ok:true,id});}
     try{await db.batch([db.prepare('INSERT INTO media(id,sector,order_id,name,mime,bytes,actor,role,created_at,expires_at) VALUES(?,?,?,?,?,?,?,?,?,?)').bind(id,sector,order,name,mime,size,user.actor,user.role,now,new Date(Date.now()+3600000).toISOString())]);}
-    catch(e){if(/quota_total|quota_order/.test(String(e)))throw new HttpError(409,'Límite multimedia alcanzado. Central debe liberar espacio.');if(same(await lookup()))return json({ok:true,id});throw e;}
+    catch(e){if(/order_sector_mismatch/.test(String(e)))throw new HttpError(409,'Pedido ya vinculado a otro sector. Central debe revisar la vinculación.');if(/quota_total|quota_order/.test(String(e)))throw new HttpError(409,'Límite multimedia alcanzado. Central debe liberar espacio.');if(same(await lookup()))return json({ok:true,id});throw e;}
     return json({ok:true,id},201);
    }
    if(req.method==='PUT'&&id&&part!==undefined){
@@ -118,6 +114,8 @@ export function makeHandler({verify=verifyOrder}={}){
    if(req.method==='PATCH'&&id&&part===undefined){
     const item=await lookup();requireThat(owner(item)&&!item.deleted_at,404,'Carga no disponible.');
     if(item.ready)return json({ok:true,id});
+    const verified=await verify(env,sector,order);
+    requireThat(verified?.state!=='entregado',409,'El pedido ya está entregado. No admite nuevos archivos.');
     requireThat(item.expires_at>now,409,'La carga ha caducado.');
     await db.batch([db.prepare('UPDATE media SET ready=1 WHERE id=? AND ready=0 AND deleted_at IS NULL AND expires_at>? AND (SELECT count(*) FROM media_chunks WHERE media_id=?)=? AND (SELECT sum(length(data)) FROM media_chunks WHERE media_id=?)=bytes').bind(id,now,id,Math.ceil(item.bytes/CHUNK),id)]);
     const saved=await lookup();requireThat(saved?.ready&&!saved.deleted_at,409,'Faltan fragmentos. Reintenta el envío.');

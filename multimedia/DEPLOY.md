@@ -1,18 +1,17 @@
-# REKIRA Multimedia R02 — despliegue pendiente
+# REKIRA Multimedia R03 — candidata sin cuenta de servicio
 
-D1 independiente creada y comprobada en el panel Cloudflare el 28/12/2026:
-`rekira-multimedia-r02` (UUID `bf2c631d-8037-4ad5-a101-5de010206708`).
-Se verificaron los objetos media, media_chunks, media_order y media_quota.
-No se activó R2 ni se cambió el plan. El panel indicaba 4 de 10 bases antes de crearla y límites gratuitos de 5 GB/5M lecturas/100k escrituras diarios de cuenta (almacenamiento total, lecturas/escrituras diarias). La aplicación limita los archivos a 128 MiB activos.
+## Límites de la autorización
+El Worker usa únicamente la API REST de datos de Firestore en el proyecto REKIRA, mediante GET de un documento de pedido concreto y máscara de cuatro campos. Las reglas de seguridad vigentes siguen aplicándose. No se usa un token administrativo, API key como autenticación, sesión Google ajena, proxy de la consola ni cambios de reglas. No hay fallback ante una denegación. El modo se mantiene deshabilitado hasta que se confirme expresamente que ese acceso de datos desde el Worker está autorizado por la organización. Si deniega, detener y solicitar una identidad de lectura autorizada; no abrir permisos.
 
-El proyecto Firebase devuelve acceso denegado por política de la organización. Solicitar a un administrador autorizado una identidad de servicio de solo lectura para el proyecto compras-mantenimiento-app, sin modificar reglas ni pedidos. Si la organización no permite claves JSON, adaptar el diseño a una identidad autorizada; no sortear la política.
+Este método es viable solo si la lectura por las reglas actuales está permitida. No confirma que los permisos de escritura antiguos de Firestore sean seguros: la seguridad de los datos del pedido sigue dependiendo de esas reglas. La función multimedia añade sus propios roles y conserva la asociación histórica de un pedido a un único sector. Un cambio legítimo de sector con archivos asociados requerirá revisión de Central en lugar de reasignación automática. No se afirma que la autenticación antigua por PIN en el navegador sea suficiente para acceder al servicio nuevo.
 
-Secretos de GitHub Actions necesarios (no introducir en el repositorio ni en el chat):
-- CLOUDFLARE_API_TOKEN: token temporal de la cuenta autorizada, permisos Workers Scripts Edit y D1 Edit, ámbito limitado a la cuenta. Revocar al finalizar.
-- CLOUDFLARE_ACCOUNT_ID
-- FIRESTORE_SERVICE_ACCOUNT_JSON: identidad exclusiva de solo lectura.
-- REKIRA_MEDIA_CREDENTIALS_JSON: array de credenciales aleatorias únicas, con actor, role, token y sector para cada terminal. Entregar las claves por canal seguro; no reutilizar PIN ni publicar en URL.
+## Infraestructura y pasos de activación
+- D1 independiente existente: rekira-multimedia-r02, UUID bf2c631d-8037-4ad5-a101-5de010206708. No se crea otra base ni se modifica ninguna base de los demás programas. Se añaden un índice y un trigger de asociación solo al desplegar, sobre la base vacía comprobada.
+- Worker exclusivo: rekira-multimedia-r03. Se detiene si ya hay Worker R02 o R03. Sin R2 ni cambio de plan. Confirmar capacidad gratuita de Cloudflare y GitHub Actions antes de activar.
+- Secretos privados GitHub Actions: CLOUDFLARE_API_TOKEN (temporal, limitado a cuenta autorizada, Workers Scripts Edit y D1 Edit), CLOUDFLARE_ACCOUNT_ID; REKIRA_MEDIA_CREDENTIALS_JSON (array de identidades multimedia únicas con actor, role, token aleatorio >=43 caracteres y sector en terminal; no reutilizar PIN); REKIRA_VERIFICATION_ORDER_JSON (objeto sector y order con ID explícito de un pedido de prueba autorizado ya existente). No introducir claves en chat, código ni URL. Al terminar revocar token de despliegue. Los tokens multimedia se transforman en hashes para el Worker.
+- No se requiere FIRESTORE_SERVICE_ACCOUNT_JSON. No se listan pedidos ni se escriben datos desde el Worker. El pedido de verificación explícito se verifica por reglas actuales **antes** de hacer cambios Cloudflare. Si falla, detener. No se debe usar un pedido de una persona sin autorización.
+- Solo tras confirmar autorización de acceso de datos y plan gratuito, añadir multimedia/deploy-request.txt con REKIRA_R03_FREE_AND_CLIENT_READ_AUTHORIZED en la rama candidata. No existe ese archivo. El workflow prueba la candidata, prepara el Worker y comprueba acceso Central, rechazo terminal y lectura del pedido; no modifica main.
+- Antes de activar la URL en la app, probar entorno aislado con archivos y estados sintéticos, probar los enlaces, control de roles, reproducción, descarga y archivado en móviles, comprobar las reglas actuales y que el acceso REST esté autorizado. La URL de producción sigue vacía. La validación simulada no equivale a una validación contra Firebase real.
 
-Solo después de verificar permisos y cuota gratuita de GitHub Actions/Cloudflare, añadir o actualizar `multimedia/deploy-request.txt` con `REKIRA_FREE_CONFIRMED` en la rama candidata. No existe aún dicho archivo. Esto ejecutará el despliegue inicial, sin modificar main. El script comprueba la D1 exacta y rechaza sobrescribir un Worker existente. Realiza una comprobación de lectura y roles contra Firebase. No registra los secretos.
-
-Tras pasar estas verificaciones, completar pruebas reales de interfaz, dispositivos y cargas con pedidos de prueba autorizados, comprobar plan, enlaces y respaldo. Activar la URL del Worker en la configuración pública y publicar únicamente tras validación. Rollback: respaldo-rekira-20261228 / df37725f1f965b3da7cc395dc9386f108f46eb1e.
+## Respaldo
+Rama respaldo-rekira-20261228, commit df37725f1f965b3da7cc395dc9386f108f46eb1e. Mantener intactas main y R02. R03 no ejecuta migraciones de pedidos.

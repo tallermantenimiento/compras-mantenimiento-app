@@ -1,11 +1,11 @@
-name = "rekira-multimedia-r01-candidata"
+name = "rekira-multimedia-r03"
 main = "worker.mjs"
 compatibility_date = "2026-12-01"
 workers_dev = true
 
 [vars]
 CENTRAL_ORIGIN = "https://tallermantenimiento.github.io"
-FIRESTORE_PROJECT = "REEMPLAZAR_POR_PROYECTO_DE_PRUEBAS"
+FIRESTORE_READ_MODE = "disabled"
 
 [[d1_databases]]
 binding = "MEDIA"

@@ -2,7 +2,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {makeHandler} from './worker.mjs';
+import {makeHandler,makeOrderVerifier} from './worker.mjs';
 import {page} from './page.mjs';
 import vm from 'node:vm';
 const sql=new DatabaseSync(':memory:');
@@ -55,3 +55,55 @@ test('Entrega: Central puede consultar cantidad; terminal no',async()=>{const r=
 test('No elimina antes de confirmar entrega ni con operación equivocada',async()=>{const operation=crypto.randomUUID();const payload=JSON.stringify({decision:'delete',operation});assert.equal((await request(central,path+'?action=archive','POST',payload)).status,409);state.orderA={state:'entregado',decision:'keep',operation};assert.equal((await request(central,path+'?action=archive','POST',payload)).status,409);assert.equal((await request(a,path+'?action=archive','POST',payload)).status,403);assert.equal(sql.prepare("SELECT count(*) n FROM media WHERE order_id='orderA' AND deleted_at IS NULL").get().n,8)});
 test('Conservar al entregar mantiene todos los archivos y rechaza nuevas cargas',async()=>{const operation=crypto.randomUUID();state.orderA={state:'entregado',decision:'keep',operation};const res=await request(central,path+'?action=archive','POST',JSON.stringify({decision:'keep',operation}));assert.equal(res.status,200);assert.equal((await res.json()).remaining,8);assert.deepEqual(await retrieve(central,id2,video.length),video);assert.equal((await send(a,crypto.randomUUID(),photo)).status,409)});
 test('Eliminar al entregar libera los fragmentos y conserva historial, sin afectar a otros pedidos',async()=>{const operation=crypto.randomUUID();state.orderA={state:'entregado',decision:'delete',operation};const payload=JSON.stringify({decision:'delete',operation});const otherBefore=sql.prepare("SELECT count(*) n FROM media_chunks WHERE media_id IN(SELECT id FROM media WHERE order_id='orderB')").get().n;const r=await request(central,path+'?action=archive','POST',payload);assert.equal(r.status,200);assert.equal((await r.json()).remaining,0);assert.equal(sql.prepare("SELECT count(*) n FROM media_chunks WHERE media_id IN(SELECT id FROM media WHERE order_id='orderA')").get().n,0);assert.equal(sql.prepare("SELECT count(*) n FROM media_chunks WHERE media_id IN(SELECT id FROM media WHERE order_id='orderB')").get().n,otherBefore);const hist=(await(await request(central)).json()).files;assert.ok(hist.every(f=>f.deleted_at));assert.ok(hist.some(f=>f.deleted_by==='Entrega: Central test'));assert.equal((await request(central,path+'?action=archive','POST',payload)).status,200)});
+
+test('R03: verificación real construye solo GET limitado al proyecto y campos autorizados',async()=>{
+ const expected='projects/compras-mantenimiento-app/databases/(default)/documents/pedidos/orderA';
+ let calls=0;
+ const verifier=makeOrderVerifier(async (url,options)=>{
+  calls++;const u=new URL(url);
+  assert.equal(u.origin,'https://firestore.googleapis.com');
+  assert.equal(u.pathname,'/v1/'+expected);
+  assert.deepEqual(u.searchParams.getAll('mask.fieldPaths'),['sector','estado','mediaArchiveDecision','mediaArchiveOperation']);
+  assert.equal(options.method,'GET');assert.equal(options.redirect,'error');
+  assert.equal(options.headers.Authorization,undefined);assert.equal(options.body,undefined);
+  return Response.json({name:expected,fields:{sector:{stringValue:'a'},estado:{stringValue:'pendiente'}}});
+ });
+ assert.deepEqual(await verifier({FIRESTORE_READ_MODE:'existing-client-rules'},'a','orderA'),{state:'pendiente',decision:'',operation:''});
+ await assert.rejects(verifier({},'a','orderA'),/no habilitada/);
+ await assert.rejects(verifier({FIRESTORE_READ_MODE:'existing-client-rules'},'a','../otro'),/no válido/);
+ assert.equal(calls,1);
+});
+test('R03: 401/403/429/500 y pedido inexistente cierran el acceso sin fallback',async()=>{
+ for(const status of [401,403,429,500,404]){
+  let count=0; const verifier=makeOrderVerifier(async()=>{count++;return new Response('',{status})});
+  await assert.rejects(verifier({FIRESTORE_READ_MODE:'existing-client-rules'},'a','orderA'),e=>e.status===(status===404?404:503));
+  assert.equal(count,1);
+ }
+});
+test('R03: respuesta ajena o estado inválido nunca autoriza la vinculación',async()=>{
+ const name='projects/compras-mantenimiento-app/databases/(default)/documents/pedidos/orderA';
+ for(const [doc,code] of [
+  [{name:name+'B',fields:{sector:{stringValue:'a'},estado:{stringValue:'pendiente'}}},403],
+  [{name,fields:{sector:{stringValue:'b'},estado:{stringValue:'pendiente'}}},403],
+  [{name,fields:{sector:{stringValue:'a'}}},409]
+ ]){
+  const verify=makeOrderVerifier(async()=>Response.json(doc));
+  await assert.rejects(verify({FIRESTORE_READ_MODE:'existing-client-rules'},'a','orderA'),e=>e.status===code);
+ }
+});
+test('R03: el vínculo histórico no puede reasignarse a otro sector ni tras eliminar',async()=>{
+ const isolated=makeHandler({verify:async()=>({state:'pendiente'})});
+ const res=await isolated(new Request(origin+'/api/orders/b/orderA/'+crypto.randomUUID(),{method:'POST',headers:{Authorization:'Bearer '+b},body:JSON.stringify({name:'intento.jpg',mime:'image/jpeg',bytes:6})}),env);
+ assert.equal(res.status,409);
+ assert.match((await res.json()).error,/otro sector/);
+});
+test('R03: una entrega durante una carga impide publicarla al finalizar',async()=>{
+ const route='/api/orders/b/orderB/'+crypto.randomUUID();
+ state.orderB={state:'pendiente'};
+ assert.equal((await request(b,route,'POST',JSON.stringify({name:'tarde.jpg',mime:'image/jpeg',bytes:6}))).status,201);
+ assert.equal((await request(b,route+'/0','PUT',new Uint8Array([255,216,255,1,2,3]))).status,200);
+ state.orderB={state:'entregado'};
+ assert.equal((await request(b,route,'PATCH')).status,409);
+ assert.equal((await request(central,route+'/0')).status,404);
+ assert.equal((await request(central,route,'DELETE')).status,200);
+});
