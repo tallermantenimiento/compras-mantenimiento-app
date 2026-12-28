@@ -439,6 +439,8 @@
 
 <!-- Tu config (SIN type=module) -->
 <script src="./firebase-config.js"></script>
+<script src="./rekira-media-config.js?v=R01"></script>
+<script src="./rekira-media.js?v=R01"></script>
 
 <!-- Chart -->
 <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
@@ -828,6 +830,7 @@ main{max-width:1400px;}
   const pcRef=document.getElementById('pcRef');
   const pcMat=document.getElementById('pcMat');
   const btnPcAdd=document.getElementById('btnPcAdd');
+  const centralMedia=RekiraMedia.form(pcMat.parentElement);
   const nuevaEmpresaNombre=document.getElementById('nuevaEmpresaNombre');
   const btnCrearEmpresa=document.getElementById('btnCrearEmpresa');
   const tbodyEmpresas=document.getElementById('tbodyEmpresas');
@@ -1075,6 +1078,7 @@ main{max-width:1400px;}
         tr.innerHTML=`<td>${fm}</td><td>${htmlAttr(p.ref||'')}</td><td>${materialCell}</td><td>${cellImpProv}</td><td><div class="empresa-pills" data-id="${p.id}">${eh}</div></td><td>${p.comentarioParcial ? '<button type="button" class="parcial-note-pill" data-accion="abrirParcial" data-estado="recibido" data-id="'+p.id+'" data-ref="'+htmlAttr(p.ref||'')+'" data-mat="'+htmlAttr(p.mat||'')+'" data-comentario="'+htmlAttr(p.comentarioParcial||'')+'">Ver faltante</button>' : '<span class="estado-pill '+cl+'"><span class="dot"></span>'+tx+'</span>'}</td><td class="acciones-pedido"><button class="btn-sm estado-btn" data-accion="setEstado" data-estado="pendiente" data-id="${p.id}">Pendiente</button><button class="btn-sm estado-btn ${p.comentarioParcial && p.pedidoFaltante?'parcial-activo':''}" data-accion="${p.comentarioParcial?'pedidoFaltante':'setEstado'}" data-estado="pedido" data-id="${p.id}">${p.comentarioParcial?(p.pedidoFaltante?'Pedido faltante':'Pedido faltante'):'Pedido'}</button><button class="btn-sm estado-btn" data-accion="abrirParcial" data-estado="recibido" data-id="${p.id}" data-ref="${htmlAttr(p.ref||'')}" data-mat="${htmlAttr(p.mat||'')}" data-comentario="${htmlAttr(p.comentarioParcial||'')}">Entregado parcial</button><button class="btn-sm estado-btn" data-accion="setEstado" data-estado="entregado" data-id="${p.id}">${p.comentarioParcial?'Entregado faltante':'Entregado'}</button><button class="btn-sm" data-accion="editarCompras" data-id="${p.id}">Editar</button><button class="btn-sm danger" data-accion="anularPedido" data-id="${p.id}">Anular pedido</button></td>`;
         const b=tr.querySelectorAll('.estado-btn'); b.forEach(bt=>{if(bt.dataset.estado===p.estado)bt.classList.add('activo');});
         if(p.empresa){ const c=tr.querySelector('.empresa-pills'); if(c){ const bt=c.querySelector(`.pill-empresa[data-empresa="${p.empresa}"]`); if(bt) bt.classList.add('activa'); } }
+        RekiraMedia.addButton(tr.querySelector('.acciones-pedido'),sectorActual,p.id);
         tbodyActivos.appendChild(tr);
       });
     }
@@ -1157,7 +1161,7 @@ main{max-width:1400px;}
             const valMatArchived = p.mat || '';
             const materialCellArchived = `<textarea class="input-material-entregados" data-id="${p.id}" placeholder="Descripción del material" style="min-height:40px;width:100%;font-size:10px;padding:4px;border-radius:6px;border:1px solid var(--border);white-space:pre-wrap;overflow-wrap:break-word;">${valMatArchived}</textarea>`;
 
-            tr.innerHTML=`<td><input type="text" class="input-fecha" data-id="${p.id}" value="${fm}" placeholder="dd/mm/yyyy" style="width:75px;border:none;background:transparent;font-size:11px;color:#374151;"></td><td>${p.ref||''}</td><td>${materialCellArchived}</td><td>${p.empresa||''}</td><td>${cellImpProv}</td><td><span class="estado-pill estado-entregado"><span class="dot"></span>Entregado</span></td><td class="acciones-pedido"><button class="btn-sm estado-btn" data-accion="setEstado" data-estado="pendiente" data-id="${p.id}">Volver a pendiente</button><button class="btn-sm" data-accion="editarCompras" data-id="${p.id}">Editar</button><button class="btn-sm danger" data-accion="anularPedido" data-id="${p.id}">Anular</button></td>`; tmb.appendChild(tr); }); dm.appendChild(tm); tdC.appendChild(dm); }
+            tr.innerHTML=`<td><input type="text" class="input-fecha" data-id="${p.id}" value="${fm}" placeholder="dd/mm/yyyy" style="width:75px;border:none;background:transparent;font-size:11px;color:#374151;"></td><td>${p.ref||''}</td><td>${materialCellArchived}</td><td>${p.empresa||''}</td><td>${cellImpProv}</td><td><span class="estado-pill estado-entregado"><span class="dot"></span>Entregado</span></td><td class="acciones-pedido"><button class="btn-sm estado-btn" data-accion="setEstado" data-estado="pendiente" data-id="${p.id}">Volver a pendiente</button><button class="btn-sm" data-accion="editarCompras" data-id="${p.id}">Editar</button><button class="btn-sm danger" data-accion="anularPedido" data-id="${p.id}">Anular</button></td>`; RekiraMedia.addButton(tr.querySelector('.acciones-pedido'),sectorActual,p.id); tmb.appendChild(tr); }); dm.appendChild(tm); tdC.appendChild(dm); }
         const yo=Object.keys(hi).sort((a,b)=>b-a);
         if(yo.length>0){ const da=document.createElement('div'); da.className='archive-section'; const ha=document.createElement('div'); ha.className='archivo-header'; ha.innerHTML=`<span>Histórico / Años anteriores (${yo.join(', ')})</span><span>▼</span>`; const ba=document.createElement('div'); ba.className='archivo-body';
           ha.addEventListener('click',()=>{ const io=ba.classList.contains('open'); if(io){ ba.classList.remove('open'); ha.querySelector('span:last-child').textContent='▼'; }else{ ba.classList.add('open'); ha.querySelector('span:last-child').textContent='▲'; } });
@@ -1166,7 +1170,7 @@ main{max-width:1400px;}
             const valMatHistorico = p.mat || '';
             const materialCellHistorico = `<textarea class="input-material-entregados" data-id="${p.id}" placeholder="Descripción del material" style="min-height:30px;width:100%;font-size:10px;padding:4px;border-radius:6px;border:1px solid var(--border);white-space:pre-wrap;overflow-wrap:break-word;">${valMatHistorico}</textarea>`;
 
-            tr.innerHTML=`<td>${p.fechaRecibido||''}</td><td>${p.ref}</td><td>${materialCellHistorico}</td><td><button class="btn-sm" data-accion="editarCompras" data-id="${p.id}">Editar</button><button class="btn-sm danger" data-accion="anularPedido" data-id="${p.id}">Anular</button></td>`; tbh.appendChild(tr); }); dy.appendChild(th); ba.appendChild(dy); });
+            tr.innerHTML=`<td>${p.fechaRecibido||''}</td><td>${p.ref}</td><td>${materialCellHistorico}</td><td><button class="btn-sm" data-accion="editarCompras" data-id="${p.id}">Editar</button><button class="btn-sm danger" data-accion="anularPedido" data-id="${p.id}">Anular</button></td>`; RekiraMedia.addButton(tr.lastElementChild,sectorActual,p.id); tbh.appendChild(tr); }); dy.appendChild(th); ba.appendChild(dy); });
           da.appendChild(ha); da.appendChild(ba); tdC.appendChild(da); }
         trC.appendChild(tdC); tb.appendChild(trC);
       });
@@ -1317,7 +1321,19 @@ main{max-width:1400px;}
     }
   });
 
-  btnPcAdd.addEventListener('click',function(){ if(!sectorActual){alert('Selecciona sector');return;} const r=(pcRef.value||'').trim(), m=(pcMat.value||'').trim(); if(!r&&!m)return; db.collection('pedidos').add({sector:sectorActual, fechaPedido:new Date().toLocaleString('es-ES'), referencia:r, material:m, estado:'pendiente', creadoEn:firebase.firestore.FieldValue.serverTimestamp()}).then(()=>{pcRef.value='';pcMat.value='';}); });
+  btnPcAdd.addEventListener('click',async function(){
+    if(!sectorActual){alert('Selecciona sector');return;}
+    const r=(pcRef.value||'').trim(),m=(pcMat.value||'').trim(),sector=sectorActual;
+    if(!r&&!m)return;
+    const wanted=centralMedia.checked,w=RekiraMedia.prepare(wanted);
+    btnPcAdd.disabled=true;
+    try{
+      const doc=await db.collection('pedidos').add({sector,fechaPedido:new Date().toLocaleString('es-ES'),referencia:r,material:m,estado:'pendiente',creadoEn:firebase.firestore.FieldValue.serverTimestamp()});
+      if(pcRef.value.trim()===r)pcRef.value='';if(pcMat.value.trim()===m)pcMat.value='';
+      centralMedia.reset();if(wanted)RekiraMedia.open(sector,doc.id,'central',w,centralMedia.status);
+    }catch(e){if(w)w.close();alert('No se pudo guardar el pedido. '+(e.message||''));}
+    finally{btnPcAdd.disabled=false;}
+  });
 
   const ta=document.getElementById('toggleAdminSectores'), ab=document.getElementById('adminSectoresBody'); if(ta&&ab){ ta.addEventListener('click',()=>{ const h=ab.style.display==='none'||!ab.style.display; ab.style.display=h?'block':'none'; ta.querySelector('.chevron').textContent=h?'▲':'▼'; }); }
 
@@ -1852,7 +1868,7 @@ function comprasFila(entry,anulados=false){
  const d=document.createElement('div');d.className='compras-ot-meta';d.textContent='Anulado: '+(p.fechaAnulacion||'Fecha no registrada')+' · Motivo: '+(p.motivoAnulacion||'No registrado');state.appendChild(d);
  }else if(p.comentarioParcial){const d=document.createElement('div');d.className='compras-ot-meta';d.textContent='Faltante: '+p.comentarioParcial;state.appendChild(d);}
  else if(comprasEstado(p)==='entregado'){const d=document.createElement('div');d.className='compras-ot-meta';d.textContent='Entrega: '+(p.fechaRecibido||'Sin fecha');state.appendChild(d);}
- const actions=cell();const edit=document.createElement('button');edit.type='button';edit.className='btn-sm';edit.textContent='Editar';edit.addEventListener('click',()=>comprasAbrirEditar(entry.id));actions.appendChild(edit);
+ const actions=cell();const edit=document.createElement('button');edit.type='button';edit.className='btn-sm';edit.textContent='Editar';edit.addEventListener('click',()=>comprasAbrirEditar(entry.id));actions.appendChild(edit);RekiraMedia.addButton(actions,p.sector,entry.id);
  if(comprasEstado(p)!=='anulado'){const cancel=document.createElement('button');cancel.type='button';cancel.className='btn-sm danger';cancel.textContent='Anular';cancel.style.marginLeft='5px';cancel.addEventListener('click',()=>comprasAbrirAnular(entry.id));actions.appendChild(cancel);}
  return tr;
 }

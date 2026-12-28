@@ -73,7 +73,10 @@
   </style>
   <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-auth-compat.js"></script>
   <script src="firebase-config.js"></script>
+  <script src="./rekira-media-config.js?v=R01"></script>
+  <script src="./rekira-media.js?v=R01"></script>
 </head>
 <body>
 
@@ -169,6 +172,7 @@
   var inpRef = document.getElementById('inpRef');
   var inpMat = document.getElementById('inpMat');
   var btnAdd = document.getElementById('btnAdd');
+  var terminalMedia = RekiraMedia.form(inpMat.parentElement);
   var listaPend = document.getElementById('listaPend');
   var listaRec = document.getElementById('listaRec');
   var badgePend = document.getElementById('badgePend');
@@ -309,6 +313,7 @@
           )+'\
         </div>\
       </div>';
+    RekiraMedia.addButton(card.querySelector('.pedido-footer > div'),sectorSlug,p.id,'terminal');
     return card;
   }
 
@@ -344,7 +349,7 @@
     }
   }
 
-  btnAdd.addEventListener('click', function(){
+  btnAdd.addEventListener('click', async function(){
     if(!sectorSlug){
       alert('Falta el sector en el enlace.'); return;
     }
@@ -354,21 +359,25 @@
       alert('Escribe al menos referencia o material.'); return;
     }
     var fecha = new Date().toLocaleString('es-ES');
-    db.collection('pedidos').add({
+    var wanted=terminalMedia.checked,w=RekiraMedia.prepare(wanted);
+    btnAdd.disabled=true;
+    try {
+    const doc=await db.collection('pedidos').add({
       sector: sectorSlug,
       fechaPedido: fecha,
       referencia: ref,
       material: mat,
       estado: 'pendiente',
       creadoEn: firebase.firestore.FieldValue.serverTimestamp()
-    }).then(function(){
-      inpRef.value = '';
-      inpMat.value = '';
-      hint.textContent = 'Pedido anotado.';
-    }).catch(function(err){
-      console.warn('Error add pedido', err);
-      alert('No se ha podido enviar el pedido (error de conexión).');
     });
+      if(inpRef.value.trim()===ref)inpRef.value='';if(inpMat.value.trim()===mat)inpMat.value='';
+      hint.textContent = 'Pedido anotado.';
+      terminalMedia.reset();if(wanted)RekiraMedia.open(sectorSlug,doc.id,'terminal',w,terminalMedia.status);
+    } catch(err){
+      if(w)w.close();
+      console.warn('Error add pedido',err);
+      alert('No se ha podido enviar el pedido (error de conexión).');
+    } finally {btnAdd.disabled=false;}
   });
 
   document.addEventListener('click', function(ev){

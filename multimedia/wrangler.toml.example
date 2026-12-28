@@ -1,0 +1,12 @@
+name = "rekira-multimedia-r01-candidata"
+main = "worker.mjs"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[vars]
+FIRESTORE_PROJECT = "REEMPLAZAR_POR_PROYECTO_DE_PRUEBAS"
+
+[[d1_databases]]
+binding = "MEDIA"
+database_name = "rekira-multimedia-candidata"
+database_id = "REEMPLAZAR_POR_UUID_D1"

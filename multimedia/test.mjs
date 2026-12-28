@@ -1,0 +1,52 @@
+import {DatabaseSync} from 'node:sqlite';
+import {readFileSync} from 'node:fs';
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {makeHandler} from './worker.mjs';
+import {page} from './page.mjs';
+import vm from 'node:vm';
+const sql=new DatabaseSync(':memory:');
+sql.exec(readFileSync(new URL('./schema.sql',import.meta.url),'utf8'));
+class Statement {
+ constructor(query,args=[]){this.query=query;this.args=args.map(v=>v instanceof ArrayBuffer?new Uint8Array(v):v)}
+ bind(...args){return new Statement(this.query,args)}
+ async first(){return sql.prepare(this.query).get(...this.args)||null}
+ async all(){return {results:sql.prepare(this.query).all(...this.args)}}
+ run(){return sql.prepare(this.query).run(...this.args)}
+}
+const MEDIA={prepare:q=>new Statement(q),async batch(stmts){sql.exec('BEGIN');try{const results=stmts.map(s=>s.run());sql.exec('COMMIT');return results}catch(e){sql.exec('ROLLBACK');throw e}}};
+const central='central-test-key-123456789012345678901',a='terminal-a-test-key-123456789012345678',b='terminal-b-test-key-123456789012345678';
+const sha=async s=>Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))).toString('hex');
+const env={MEDIA,MEDIA_KEYS_JSON:JSON.stringify({[await sha(central)]:{role:'central',actor:'Central test'},[await sha(a)]:{role:'terminal',actor:'Operario A',sector:'a'},[await sha(b)]:{role:'terminal',actor:'Operario B',sector:'b'}})};
+const verify=async(_env,sector,id)=>{if(!({orderA:'a',orderB:'b'}[id]===sector))throw Error('No matching order')};
+const handle=makeHandler({verify});
+const origin='https://test.example',path='/api/orders/a/orderA';
+const request=(key,route=path,method='GET',body,headers={})=>handle(new Request(origin+route,{method,headers:{...(key?{Authorization:'Bearer '+key}:{}),...headers},...(body?{body}:{})}),env);
+const CHUNK=524288;
+const send=async(key,id,bytes,route=path,type='image/jpeg')=>{
+ const destination=route+'/'+id;
+ const initial=await request(key,destination,'POST',JSON.stringify({name:'prueba.jpg',mime:type,bytes:bytes.length}),{'Content-Type':'application/json'});
+ if(!initial.ok)return initial;
+ for(let offset=0;offset<bytes.length;offset+=CHUNK){const r=await request(key,destination+'/'+(offset/CHUNK),'PUT',bytes.slice(offset,offset+CHUNK));if(!r.ok)return r}
+ const final=await request(key,destination,'PATCH');
+ return final.ok?initial:final;
+};
+const retrieve=async(key,id,bytes,route=path)=>{
+ const out=new Uint8Array(bytes);
+ for(let offset=0;offset<bytes;offset+=CHUNK){const r=await request(key,route+'/'+id+'/'+(offset/CHUNK));assert.equal(r.status,200);out.set(new Uint8Array(await r.arrayBuffer()),offset)}
+ return out;
+};
+const photo=new Uint8Array(900000);photo.set([255,216,255,1,2,3]);photo[photo.length-1]=42;
+const video=new Uint8Array(20*1024*1024);video.set([0,0,0,24,102,116,121,112,105,115,111,109]);video[video.length-1]=59;
+const id=crypto.randomUUID(),id2=crypto.randomUUID();
+test('HTML del Worker y CSP',async()=>{new vm.Script(page('nonce').match(/<script[^>]*>([\s\S]*?)<\/script>/)[1]);const r=await request(null,'/');assert.equal(r.status,200);assert.match(r.headers.get('content-security-policy'),/frame-ancestors 'none'/)});
+test('Autorización: sin clave, origen externo, sector ajeno',async()=>{assert.equal((await request(null)).status,401);assert.equal((await request('incorrecta')).status,401);assert.equal((await request(central,path,'GET',null,{Origin:'https://otro.example'})).status,403);assert.equal((await send(b,id,photo)).status,403)});
+test('Terminal adjunta foto con reintento sin duplicación',async()=>{assert.equal((await send(a,id,photo)).status,201);assert.equal((await send(a,id,photo)).status,200);assert.equal(sql.prepare('SELECT count(*) n FROM media').get().n,1);assert.equal(sql.prepare('SELECT count(*) n FROM media_chunks').get().n,2)});
+test('Terminal no lista, reproduce ni elimina, ni sus propios archivos',async()=>{for(const key of [a,b]){assert.equal((await request(key)).status,403);assert.equal((await request(key,path+'/'+id+'/0')).status,403);assert.equal((await request(key,path+'/'+id,'DELETE')).status,403)}});
+test('Central lista, descarga íntegra y conserva historial tras borrar',async()=>{const r=await request(central);const {files}=await r.json();assert.equal(files.length,1);assert.equal(files[0].actor,'Operario A');assert.deepEqual(await retrieve(central,id,photo.length),photo);assert.equal((await request(central,path+'/'+id,'DELETE')).status,200);assert.equal((await request(central,path+'/'+id+'/0')).status,404);assert.equal(sql.prepare('SELECT count(*) n FROM media_chunks').get().n,0);const hist=(await(await request(central)).json()).files[0];assert.equal(hist.deleted_by,'Central test');assert.ok(hist.deleted_at);assert.equal((await send(a,id,photo)).status,409)});
+test('Central adjunta vídeo fragmentado de 20 MB y lo recupera íntegro',async()=>{assert.equal((await send(central,id2,video,path,'video/mp4')).status,201);assert.equal(sql.prepare('SELECT count(*) n FROM media_chunks').get().n,40);assert.deepEqual(await retrieve(central,id2,video.length),video)});
+test('Tipo, tamaño, pedido inexistente y sector impostor',async()=>{assert.equal((await send(a,crypto.randomUUID(),photo,path,'text/html')).status,415);const bad=crypto.randomUUID();assert.equal((await send(a,bad,new Uint8Array(6))).status,415);assert.equal((await request(central,path+'/'+bad,'DELETE')).status,200);assert.equal((await send(a,crypto.randomUUID(),new Uint8Array(6*1024*1024))).status,413);assert.notEqual((await send(a,crypto.randomUUID(),photo,'/api/orders/a/orderB')).status,201);assert.equal((await request(central,'/api/orders/b/orderB/'+id2+'/0')).status,404)});
+test('Cuota por pedido impide más de 8 activos y no crea fragmentos huérfanos',async()=>{for(let i=0;i<7;i++)assert.equal((await send(a,crypto.randomUUID(),photo)).status,201);assert.equal((await send(a,crypto.randomUUID(),photo)).status,409);assert.equal(sql.prepare('SELECT count(*) n FROM media WHERE deleted_at IS NULL').get().n,8);assert.equal(sql.prepare('SELECT count(*) n FROM media_chunks').get().n,54)});
+test('Cuota global 128 MiB limita nuevos archivos',async()=>{for(let i=0;i<5;i++){const r=await send(b,crypto.randomUUID(),video,'/api/orders/b/orderB','video/mp4');assert.equal(r.status,201)}const r=await send(b,crypto.randomUUID(),video,'/api/orders/b/orderB','video/mp4');assert.equal(r.status,409)});
+
+test('Una carga incompleta no se publica; no permite fragmentos de otra identidad',async()=>{const orphan=crypto.randomUUID(),route='/api/orders/b/orderB/'+orphan;const created=await request(b,route,'POST',JSON.stringify({name:'pendiente.jpg',mime:'image/jpeg',bytes:photo.length}),{'Content-Type':'application/json'});assert.equal(created.status,201);assert.equal((await request(b,route,'PATCH')).status,409);assert.equal((await request(a,route+'/0','PUT',photo.slice(0,CHUNK))).status,403);assert.equal((await request(central,route+'/0','PUT',photo.slice(0,CHUNK))).status,404);assert.equal((await request(central,route+'/0')).status,404);assert.equal((await(await request(central,'/api/orders/b/orderB')).json()).files.some(x=>x.id===orphan),false);assert.equal((await request(central,route,'DELETE')).status,200)});
