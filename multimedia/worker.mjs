@@ -1,4 +1,5 @@
 import { page } from './page.mjs';
+import { PinError,stagePins,loginPin,pinIdentity,changePin,legacyBlocked,verifyMarker } from './pin-auth.mjs';
 const LIMIT=20*1024*1024, CHUNK=512*1024;
 const IDENT=/^[A-Za-z0-9_-]{1,120}$/;
 const SECTOR=/^[A-Za-z0-9_-]+(?: [A-Za-z0-9_-]+)*$/;
@@ -23,7 +24,10 @@ async function identity(digest,env){
 async function authorize(req,env){
  const secret=req.headers.get('Authorization')?.match(/^Bearer ([A-Za-z0-9_-]{32,128})$/)?.[1];
  requireThat(secret,401,'Acceso multimedia requerido.');
- return identity(await hash(secret),env);
+ if(secret.startsWith('rk-pin-'))return pinIdentity(env,await hash(secret));
+ const user=await identity(await hash(secret),env);
+ if(user.role==='terminal')requireThat(!await legacyBlocked(env,user.sector),401,'El código del sector se gestiona ahora desde REKIRA.');
+ return user;
 }
 async function bodyJSON(req,max=2048){
  try{return JSON.parse(new TextDecoder().decode(await readBounded(req,max)));}
@@ -34,6 +38,7 @@ async function enroll(req,env){
  requireThat(/^rk-enroll-[a-f0-9]{64}$/.test(data?.code||'')&&['central','terminal'].includes(data?.mode),401,'Código de alta no válido o caducado.');
  const sector=data.mode==='terminal'?data.sector:null;
  requireThat(data.mode==='central'||validSector(sector),400,'Sector no válido.');
+ if(data.mode==='terminal')requireThat(!await legacyBlocked(env,sector),403,'El sector utiliza su código habitual de REKIRA.');
  const digest=await hash(data.code),token=randomToken('rk-device-'),tokenHash=await hash(token),id=crypto.randomUUID(),now=new Date().toISOString();
  const db=env.MEDIA;
  await db.batch([
@@ -55,6 +60,15 @@ async function issueMetadata(user,env){
  return json({token,expiresAt});
 }
 function corsHeaders(origin){return {'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Methods':'POST, OPTIONS','Access-Control-Allow-Headers':'Authorization, Content-Type','Access-Control-Max-Age':'600','Vary':'Origin'};}
+async function terminalAuth(req,env,markerCheck){
+ const origin=req.headers.get('Origin');
+ if(!origin||origin!==env.CENTRAL_ORIGIN)return json({error:'Origen no autorizado.'},403);
+ const cors=corsHeaders(origin);
+ if(req.method==='OPTIONS')return new Response(null,{status:204,headers:{...baseHeaders,...cors}});
+ const result=(body,status=200)=>Response.json(body,{status,headers:{...baseHeaders,...cors}});
+ try{requireThat(req.method==='POST',405,'Operación no admitida.');return result(await loginPin(env,await bodyJSON(req),req.headers.get('CF-Connecting-IP')||'',markerCheck));}
+ catch(e){return e instanceof PinError||e instanceof HttpError?result({error:e.message},e.status):result({error:'Autenticación no disponible.'},503);}
+}
 async function metadata(req,env){
  const origin=req.headers.get('Origin');
  if(!origin||origin!==env.CENTRAL_ORIGIN)return json({error:'Origen no autorizado.'},403);
@@ -115,7 +129,7 @@ async function readBounded(req,max){
  const out=new Uint8Array(total);let off=0;for(const p of parts){out.set(p,off);off+=p.length;}return out;
 }
 const publicFields='id,sector,order_id,name,mime,bytes,actor,role,created_at,deleted_at,deleted_by';
-export function makeHandler({verify=verifyOrder}={}){
+export function makeHandler({verify=verifyOrder,markerCheck=verifyMarker}={}){
  return async function handle(req,env){
   try{
    const url=new URL(req.url);
@@ -125,9 +139,12 @@ export function makeHandler({verify=verifyOrder}={}){
    }
    if(!url.pathname.startsWith('/api/'))return json({error:'No encontrado.'},404);
    if(url.pathname==='/api/metadata')return metadata(req,env);
+   if(url.pathname==='/api/terminal-auth')return terminalAuth(req,env,markerCheck);
    requireThat(!req.headers.get('Origin')||req.headers.get('Origin')===url.origin,403,'Origen no autorizado.');
    if(url.pathname==='/api/enroll'&&req.method==='POST')return await enroll(req,env);
    const user=await authorize(req,env);
+   if(url.pathname==='/api/pin-admin/stage'&&req.method==='POST')return json(await stagePins(env,user,(await bodyJSON(req,20000)).sectors));
+   if(url.pathname==='/api/pin-admin/change'&&req.method==='POST')return json(await changePin(env,user,await bodyJSON(req),markerCheck));
    if(url.pathname==='/api/session'&&req.method==='GET')return json({role:user.role,sector:user.sector||null,actor:user.actor});
    if(url.pathname==='/api/metadata-session'&&req.method==='POST')return await issueMetadata(user,env);
    const [,api,resource,rawSector,order,id,part,extra]=url.pathname.split('/');
@@ -225,7 +242,7 @@ export function makeHandler({verify=verifyOrder}={}){
     return json({ok:true});
    }
    return json({error:'Operación no admitida.'},405);
-  }catch(e){return e instanceof HttpError?json({error:e.message},e.status):json({error:'Servicio multimedia no disponible. Reintenta más tarde.'},503);}
+  }catch(e){return e instanceof HttpError||e instanceof PinError?json({error:e.message},e.status):json({error:'Servicio multimedia no disponible. Reintenta más tarde.'},503);}
  };
 }
 export default {fetch:makeHandler()};

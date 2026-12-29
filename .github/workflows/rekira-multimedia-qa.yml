@@ -2,7 +2,7 @@ name: REKIRA multimedia - pruebas aisladas
 on:
   push:
     branches:
-      - candidata-rekira-multimedia-r04
+      - candidata-rekira-multimedia-r05
     paths:
       - "multimedia/**"
       - "rekira-media*.js"
@@ -21,7 +21,7 @@ jobs:
         with:
           node-version: "24"
       - name: Validar API, permisos, alta y listado
-        run: node --test multimedia/test.mjs multimedia/frontend-test.mjs
+        run: node --test multimedia/test.mjs multimedia/frontend-test.mjs multimedia/pin-test.mjs
       - name: Instalar Chromium de Playwright
         run: |
           npm install --no-save --ignore-scripts playwright@1.62.1

@@ -14,7 +14,7 @@ const $=id=>document.getElementById(id);
 const query=new URLSearchParams(location.hash.slice(1)),sector=query.get('sector')||'',order=query.get('pedido')||'',mode=query.get('mode')||'terminal';
 const valid=/^[A-Za-z0-9_-]{1,120}$/;
 const validSector=s=>s.length<=120&&/^[A-Za-z0-9_-]+(?: [A-Za-z0-9_-]+)*$/.test(s);
-const connectMode=query.get('action')==='connect',transferMode=query.get('action')==='transfer';
+const connectMode=query.get('action')==='connect',transferMode=query.get('action')==='transfer',pinAdmin=query.get('action')==='pin-admin',privatePin=query.get('pin')==='1'&&mode==='terminal';
 const configuredOrigin=${JSON.stringify(centralOrigin).replace(/</g,'\\u003c')},archiveMode=query.get('action')==='archive',operation=query.get('operation')||'',openerOrigin=query.get('origin')||'';
 let choice=null,committed=false,archiveBusy=false,transferReceived=false;
 const connectValid=()=>connectMode&&mode==='central'&&!!window.opener&&configuredOrigin===openerOrigin&&/^https?:/.test(openerOrigin)&&/^[0-9a-f-]{36}$/i.test(operation);
@@ -30,11 +30,11 @@ function button(text,fn,cls){const b=element('button',text,cls);b.type='button';
 function revoke(){for(const url of urls)URL.revokeObjectURL(url);urls.clear()}
 async function request(path,options={}){
  const response=await fetch(path,{...options,headers:{...(options.headers||{}),Authorization:'Bearer '+secret},cache:'no-store'});
- if(!response.ok){let msg='Error '+response.status;try{msg=(await response.json()).error||msg}catch{}if(response.status===401){sessionStorage.removeItem('rekira-media-'+mode);localStorage.removeItem('rekira-media-'+mode);reset();}throw Error(msg)}
+ if(!response.ok){let msg='Error '+response.status;try{msg=(await response.json()).error||msg}catch{}if(response.status===401){if(!privatePin){sessionStorage.removeItem('rekira-media-'+mode);localStorage.removeItem('rekira-media-'+mode);}reset();if(privatePin)$('login').hidden=true;}throw Error(msg)}
  return response;
 }
 function reset(){secret='';session=null;revoke();$('files').replaceChildren();$('login').hidden=false;$('upload').hidden=true;$('central').hidden=true;$('archive').hidden=true;$('logout').hidden=true;$('key').value=''}
-function contextValid(){return connectMode?connectValid():validSector(sector)&&valid.test(order)&&['central','terminal'].includes(mode)&&(!archiveMode||archiveValid())&&(!transferMode||bridgeValid())}
+function contextValid(){return pinAdmin?mode==='central'&&bridgeValid():connectMode?connectValid():validSector(sector)&&valid.test(order)&&['central','terminal'].includes(mode)&&(!archiveMode||archiveValid())&&(!transferMode||bridgeValid())}
 async function connectCentral(){
  const grant=await(await request('/api/metadata-session',{method:'POST'})).json();
  window.opener.postMessage({type:'rekira-metadata-grant',operation,token:grant.token,expiresAt:grant.expiresAt},openerOrigin);
@@ -44,10 +44,11 @@ async function login(key,quiet=false){
  if(!contextValid()){status('Enlace de pedido incorrecto.',true);return}
  secret=key;try{session=await(await request('/api/session')).json();
  if(session.role!==mode||(mode==='terminal'&&session.sector!==sector))throw Error('Esta clave no permite acceder desde este enlace.');
- sessionStorage.setItem('rekira-media-'+mode,key);if($('remember').checked)localStorage.setItem('rekira-media-'+mode,key);$('key').value='';$('login').hidden=true;$('upload').hidden=archiveMode||connectMode;$('logout').hidden=false;$('central').hidden=archiveMode||connectMode||!isCentral();status('Acceso autorizado.');
+ if(!privatePin){sessionStorage.setItem('rekira-media-'+mode,key);if($('remember').checked)localStorage.setItem('rekira-media-'+mode,key);}$('key').value='';$('login').hidden=true;$('upload').hidden=archiveMode||connectMode||pinAdmin;$('logout').hidden=false;$('central').hidden=archiveMode||connectMode||pinAdmin||!isCentral();status('Acceso autorizado.');
+ if(pinAdmin){window.opener.postMessage({type:'rekira-pin-admin-ready',operation},openerOrigin);status('Central autorizada · preparando acceso privado…');return}
  if(connectMode){await connectCentral();return}
  if(archiveMode){$('archive').hidden=false;await archiveCheck()}else if(transferMode){$('upload').hidden=true;if(isCentral())try{await connectCentral()}catch(_){}window.opener.postMessage({type:'rekira-transfer-ready',operation,sector,order},openerOrigin)}else if(isCentral()){await list();if(bridgeValid())await connectCentral()}
- }catch(e){reset();if(!quiet)status(e.message,true)}
+ }catch(e){reset();if(privatePin)$('login').hidden=true;if(!quiet)status(e.message,true)}
 }
 async function enter(){
  const key=$('key').value.trim();
@@ -82,7 +83,24 @@ async function archiveFinalize(){
  window.opener.postMessage({type:'rekira-archive-complete',operation,sector,order},openerOrigin);window.close();
  }catch(e){status('Pedido entregado. '+e.message+' Puedes reintentar o revisar desde el histórico.',true);$('archiveRetry').hidden=false;}
 }
-window.addEventListener('message',e=>{
+let adminBusy=false;
+window.addEventListener('message',async e=>{
+ if(pinAdmin&&bridgeValid()&&isCentral()&&e.origin===openerOrigin&&e.source===window.opener&&e.data?.operation===operation){
+  if(e.data.type==='rekira-pin-admin-request'&&!adminBusy&&['stage','change'].includes(e.data.action)){
+   adminBusy=true;
+   try{const response=await request('/api/pin-admin/'+e.data.action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(e.data.payload)});const result=await response.json();window.opener.postMessage({type:'rekira-pin-admin-result',operation,result},openerOrigin);status('Acceso privado preparado. Guardando cambios en REKIRA…')}
+   catch(err){window.opener.postMessage({type:'rekira-pin-admin-error',operation,message:err.message},openerOrigin);status(err.message,true)}
+   finally{adminBusy=false}return;
+  }
+  if(e.data.type==='rekira-pin-admin-complete'){status('Acceso privado actualizado.');window.close();return}
+  if(e.data.type==='rekira-pin-admin-error'){status(String(e.data.message||'No se completó el cambio.'),true);return}
+ }
+
+ if(privatePin&&bridgeValid()&&e.origin===openerOrigin&&e.source===window.opener&&e.data?.operation===operation&&e.data?.sector===sector&&e.data?.order===order){
+  if(e.data.type==='rekira-pin-session'&&/^rk-pin-[a-f0-9]{64}$/.test(e.data.token||'')){login(e.data.token);return}
+  if(e.data.type==='rekira-pin-error'){$('login').hidden=true;status('No se pudo utilizar el código habitual del sector. Vuelve a REKIRA. '+String(e.data.message||''),true);return}
+ }
+
  if(transferMode&&bridgeValid()&&session&&e.origin===openerOrigin&&e.source===window.opener&&e.data?.operation===operation&&e.data?.sector===sector&&e.data?.order===order&&e.data.type==='rekira-transfer-files'&&!transferReceived){
   if(!Array.isArray(e.data.files)||!e.data.files.length||e.data.files.length>8||!e.data.files.every(f=>f instanceof File)||!Array.isArray(e.data.ids)||e.data.ids.length!==e.data.files.length||!e.data.ids.every(id=>/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id))||new Set(e.data.ids).size!==e.data.ids.length)return;
   transferReceived=true;$('upload').hidden=false;select(e.data.files,e.data.ids);if(queue.length===e.data.files.length)send();return;
@@ -108,12 +126,12 @@ async function retrieve(f){const pieces=[];for(let i=0;i<Math.ceil(f.bytes/52428
 async function list(){if(!isCentral())return;try{revoke();const root=$('files');root.replaceChildren(element('p','Cargando historial…'));const {files,more}=await(await request(api+'?offset='+offset)).json();root.replaceChildren();if(!files.length)root.append(element('p','Este pedido no tiene archivos.'));for(const f of files){const card=element('article');card.append(element('h3',f.name),element('p',(f.role==='central'?'Central':'Terminal')+' · '+f.actor+' · '+new Date(f.created_at).toLocaleString('es-ES')),element('p',(f.bytes/1048576).toFixed(2)+' MB'));if(f.deleted_at){card.append(element('p','Eliminado por '+f.deleted_by+' · '+new Date(f.deleted_at).toLocaleString('es-ES')))}else{const preview=element('div');const view=button('Ver / reproducir',async()=>{if(view.disabled)return;view.disabled=true;try{const blob=await retrieve(f);const url=URL.createObjectURL(blob);urls.add(url);const media=document.createElement(f.mime.startsWith('video/')?'video':'img');media.src=url;if(media.tagName==='VIDEO'){media.controls=true;media.playsInline=true}else media.alt=f.name;preview.replaceChildren(media)}catch(e){status(e.message,true)}finally{view.disabled=false}},'secondary');
  const download=button('Descargar',async()=>{download.disabled=true;try{const blob=await retrieve(f);const url=URL.createObjectURL(blob);urls.add(url);const a=document.createElement('a');a.href=url;a.download=f.name;a.click()}catch(e){status(e.message,true)}finally{download.disabled=false}},'secondary');
  const del=button('Eliminar',async()=>{if(!confirm('¿Eliminar este archivo? Se conserva el registro en el historial.'))return;del.disabled=true;try{await request(api+'/'+f.id,{method:'DELETE'});await list();status('Archivo eliminado.')}catch(e){status(e.message,true);del.disabled=false}},'danger');card.append(view,download,del,preview)}root.append(card)}if(offset>0)root.append(button('Anterior',()=>{offset=Math.max(0,offset-100);list()},'secondary'));if(more)root.append(button('Siguiente',()=>{offset+=100;list()},'secondary'));}catch(e){status(e.message,true)}}
-$('context').textContent=connectMode?'Conectar el listado de Central':'Sector: '+sector+' · Pedido: '+order;
+$('context').textContent=pinAdmin?'Administración privada de sectores':connectMode?'Conectar el listado de Central':'Sector: '+sector+' · Pedido: '+order;
 $('enter').onclick=enter;$('key').onkeydown=e=>{if(e.key==='Enter')$('enter').click()};
 $('gallery').multiple=true;if(mode==='terminal')$('gallery').setAttribute('capture','environment');
 $('gallery').onchange=e=>{if(!transferMode)select(e.target.files);e.target.value=''};if(transferMode)$('gallery').parentElement.hidden=true;
 $('send').onclick=send;$('refresh').onclick=list;$('logout').onclick=()=>{if(secret.startsWith('rk-device-')&&!confirm('Si desvinculas este dispositivo necesitarás un nuevo código de alta. ¿Continuar?'))return;sessionStorage.removeItem('rekira-media-'+mode);localStorage.removeItem('rekira-media-'+mode);reset();status('Acceso cerrado.')};
 $('finish').onclick=()=>{if((busy||queue.length)&&!confirm('Hay archivos pendientes. ¿Salir?'))return;window.close();status('Puedes cerrar esta pestaña y volver a REKIRA.')};
 window.addEventListener('beforeunload',e=>{if(busy||queue.length){e.preventDefault();e.returnValue=''}});window.addEventListener('pagehide',revoke);
-const remembered=sessionStorage.getItem('rekira-media-'+mode)||localStorage.getItem('rekira-media-'+mode);if(remembered)login(remembered,true);
+if(privatePin){$('login').hidden=true;status('Verificando autorización del terminal…');if(contextValid()&&bridgeValid())window.opener.postMessage({type:'rekira-pin-request',operation,sector,order},openerOrigin);else status('Vuelve a REKIRA para enviar el archivo.',true)}else{const remembered=sessionStorage.getItem('rekira-media-'+mode)||localStorage.getItem('rekira-media-'+mode);if(remembered)login(remembered,true)}
 </script></main></body></html>`;

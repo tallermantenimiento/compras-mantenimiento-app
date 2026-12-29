@@ -1,4 +1,4 @@
-/* REKIRA Multimedia R04; archivos y credenciales de dispositivo permanecen en el Worker. */
+/* REKIRA Multimedia R05 candidata; archivos y credenciales de dispositivo permanecen en el Worker. */
 (() => {
   'use strict';
   let base=null;
@@ -15,6 +15,23 @@
   const validSector=s=>typeof s==="string"&&s.length<=120&&/^[A-Za-z0-9_-]+(?: [A-Za-z0-9_-]+)*$/.test(s);
   const availableFor=sector=>!!base&&validSector(sector)&&(window.REKIRA_MEDIA_ALL_SECTORS===true||pilot.has(sector));
   const scope='rekira-media-count-session-v031';
+  const privateTerminals=new Set(),pinSessions=new Map();
+  function usePrivateTerminal(sector){if(validSector(sector))privateTerminals.add(sector)}
+  async function loginTerminal(sector,pin){
+    usePrivateTerminal(sector);pinSessions.delete(sector);
+    if(!base||!availableFor(sector)||typeof pin!=='string'||!pin)throw Error('Introduce el código habitual del sector.');
+    const response=await fetch(base+'/api/terminal-auth',{method:'POST',mode:'cors',credentials:'omit',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify({sector,pin})});
+    let data;try{data=await response.json()}catch{throw Error('Servicio de acceso no disponible.')}
+    if(!response.ok)throw Error(data.error||'No se pudo verificar el código.');
+    if(data.role!=='terminal'||data.sector!==sector||!/^rk-pin-[a-f0-9]{64}$/.test(data.token||'')||Date.parse(data.expiresAt)<=Date.now())throw Error('Respuesta de acceso inválida.');
+    pinSessions.set(sector,data);return true;
+  }
+  async function terminalToken(sector){
+    // Renew against the current private code on every new upload; cached media authorizations never bypass revocation.
+    await loginTerminal(sector,localStorage.getItem('pwd_'+sector)||'');
+    return pinSessions.get(sector).token;
+  }
+
   const entries=new Set(),counts=new Map(),connectionButtons=new Set();
   let grant=null,refreshTimer=null,refreshing=false,refreshAgain=false;
   try{const saved=JSON.parse(sessionStorage.getItem(scope)||'null');if(saved?.base===base&&/^rk-count-[a-f0-9]{64}$/.test(saved.token)&&Date.parse(saved.expiresAt)>Date.now())grant=saved}catch(_){}
@@ -47,8 +64,8 @@
   }
   function launch(sector,id,mode,w=null,fallback=null,files=[],ids=files.map(()=>crypto.randomUUID())){
     if(!url(sector,id,mode)){w?.close();return}
-    const operation=crypto.randomUUID(),transfer=files.length>0;
-    const target=base+'/#'+new URLSearchParams({sector,pedido:id,mode,operation,origin:location.origin,...(transfer?{action:'transfer'}:{})});
+    const operation=crypto.randomUUID(),transfer=files.length>0,privatePin=mode==='terminal'&&privateTerminals.has(sector);
+    const target=base+'/#'+new URLSearchParams({sector,pedido:id,mode,operation,origin:location.origin,...(transfer?{action:'transfer'}:{}),...(privatePin?{pin:'1'}:{})});
     if(!w||w.closed)w=window.open('about:blank','_blank','popup,width=800,height=760');
     const retry=()=>{
       if(!fallback){alert('No se pudo abrir Multimedia. Permite ventanas emergentes y vuelve a adjuntar.');return}
@@ -57,8 +74,9 @@
     if(!w){retry();return}
     let completed=false;
     const clean=()=>{clearInterval(timer);window.removeEventListener('message',onMessage)};
-    const onMessage=e=>{
+    const onMessage=async e=>{
       if(e.origin!==base||e.source!==w||e.data?.operation!==operation)return;
+      if(privatePin&&e.data.type==='rekira-pin-request'&&e.data.sector===sector&&e.data.order===id){try{const token=await terminalToken(sector);if(!w.closed)w.postMessage({type:'rekira-pin-session',operation,sector,order:id,token},base)}catch(err){if(!w.closed)w.postMessage({type:'rekira-pin-error',operation,sector,order:id,message:err.message},base)}return}
       if(mode==='central'&&e.data.type==='rekira-metadata-grant'&&/^rk-count-[a-f0-9]{64}$/.test(e.data.token||'')&&Date.parse(e.data.expiresAt)>Date.now()){setGrant(e.data);schedule();return}
       if(e.data.sector!==sector||e.data.order!==id)return;
       if(transfer&&e.data.type==='rekira-transfer-ready')w.postMessage({type:'rekira-transfer-files',operation,sector,order:id,files,ids},base);
@@ -136,6 +154,27 @@
   }
   function schedule(){if(!base)return;clearTimeout(refreshTimer);refreshTimer=setTimeout(refresh,100)}
   if(base){setInterval(()=>{if(!document.hidden)refresh()},20000);window.addEventListener('focus',schedule);document.addEventListener('visibilitychange',()=>{if(!document.hidden)schedule()})}
+  function adminPin(action,payload,commit){
+    if(!base||!['stage','change'].includes(action))return Promise.reject(Error('Gestión privada no disponible.'));
+    const operation=crypto.randomUUID(),target=base+'/#'+new URLSearchParams({mode:'central',action:'pin-admin',operation,origin:location.origin});
+    const popup=window.open(target,'_blank','popup,width=720,height=700');
+    if(!popup)return Promise.reject(Error('Permite ventanas emergentes para actualizar accesos.'));
+    let sent=false,saving=false,done=false;
+    return new Promise((resolve,reject)=>{
+      const clean=()=>{clearInterval(timer);window.removeEventListener('message',handler)};
+      const handler=async e=>{
+        if(e.origin!==base||e.source!==popup||e.data?.operation!==operation)return;
+        if(e.data.type==='rekira-pin-admin-ready'&&!sent){sent=true;popup.postMessage({type:'rekira-pin-admin-request',operation,action,payload},base)}
+        if(e.data.type==='rekira-pin-admin-error'){done=true;clean();reject(Error(e.data.message||'No se actualizó el acceso.'));return}
+        if(e.data.type==='rekira-pin-admin-result'&&sent&&!saving){
+          saving=true;try{if(commit)await commit(e.data.result);done=true;popup.postMessage({type:'rekira-pin-admin-complete',operation},base);clean();resolve(e.data.result)}
+          catch(err){done=true;popup.postMessage({type:'rekira-pin-admin-error',operation,message:err.message},base);clean();reject(err)}
+        }
+      };
+      window.addEventListener('message',handler);
+      const timer=setInterval(()=>{if(popup.closed&&!saving&&!done){done=true;clean();reject(Error('Actualización cancelada. Comprueba el estado antes de reintentar.'))}},500);
+    });
+  }
   function archivePopup(sector,id,save){
     const operation=crypto.randomUUID();
     const target=base+'/#'+new URLSearchParams({sector,pedido:id,mode:'central',action:'archive',operation,origin:location.origin}).toString();
@@ -186,5 +225,5 @@
     b.onclick=()=>archivePopup(sector,id,save).catch(e=>alert(e.message));root.append(b);
     entries.add({b,sector,id,kind:'review'});schedule();
   }
-  window.RekiraMedia=Object.freeze({available:!!base,availableFor,prepare,open,form,addButton,deliver,reviewButton});
+  window.RekiraMedia=Object.freeze({available:!!base,availableFor,prepare,open,form,addButton,deliver,reviewButton,usePrivateTerminal,loginTerminal,adminPin});
 })();
