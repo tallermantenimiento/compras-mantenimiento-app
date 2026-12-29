@@ -439,8 +439,8 @@
 
 <!-- Tu config (SIN type=module) -->
 <script src="./firebase-config.js"></script>
-<script src="./rekira-media-config.js?v=R031"></script>
-<script src="./rekira-media.js?v=R031"></script>
+<script src="./rekira-media-config.js?v=R04"></script>
+<script src="./rekira-media.js?v=R04"></script>
 
 <!-- Chart -->
 <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
@@ -1342,12 +1342,12 @@ main{max-width:1400px;}
     if(!sectorActual){alert('Selecciona sector');return;}
     const r=(pcRef.value||'').trim(),m=(pcMat.value||'').trim(),sector=sectorActual;
     if(!r&&!m)return;
-    const wanted=centralMedia.checked,w=RekiraMedia.prepare(wanted,sector);
+    const wanted=centralMedia.checked,files=centralMedia.files,w=RekiraMedia.prepare(wanted,sector);
     btnPcAdd.disabled=true;
     try{
       const doc=await db.collection('pedidos').add({sector,fechaPedido:new Date().toLocaleString('es-ES'),referencia:r,material:m,estado:'pendiente',creadoEn:firebase.firestore.FieldValue.serverTimestamp()});
       if(pcRef.value.trim()===r)pcRef.value='';if(pcMat.value.trim()===m)pcMat.value='';
-      centralMedia.reset();if(wanted)RekiraMedia.open(sector,doc.id,'central',w,centralMedia.status);
+      centralMedia.reset();if(wanted)RekiraMedia.open(sector,doc.id,'central',w,centralMedia.status,files);
     }catch(e){if(w)w.close();alert('No se pudo guardar el pedido. '+(e.message||''));}
     finally{btnPcAdd.disabled=false;}
   });

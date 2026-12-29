@@ -1,3 +1,3 @@
-// REKIRA Multimedia R03.1 – piloto restringido. URL vacía desactiva la funcionalidad.
-window.REKIRA_MEDIA_WORKER = 'https://rekira-multimedia-r03.taller-mantenimiento.workers.dev';
-window.REKIRA_MEDIA_PILOT_SECTORS = ['construccion'];
+// REKIRA R04 · candidato aislado. Activar solo tras desplegar y verificar el Worker R04.
+window.REKIRA_MEDIA_WORKER = '';
+window.REKIRA_MEDIA_ALL_SECTORS = true;

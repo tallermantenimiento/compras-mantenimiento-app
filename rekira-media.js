@@ -1,4 +1,4 @@
-/* REKIRA Multimedia R03.1; archivos y credenciales de dispositivo permanecen en el Worker. */
+/* REKIRA Multimedia R04; archivos y credenciales de dispositivo permanecen en el Worker. */
 (() => {
   'use strict';
   let base=null;
@@ -12,7 +12,8 @@
   } catch(_){}
   const valid=/^[A-Za-z0-9_-]{1,120}$/;
   const pilot=new Set(Array.isArray(window.REKIRA_MEDIA_PILOT_SECTORS)?window.REKIRA_MEDIA_PILOT_SECTORS:[]);
-  const availableFor=sector=>!!base&&pilot.has(sector)&&valid.test(sector);
+  const validSector=s=>typeof s==="string"&&s.length<=120&&/^[A-Za-z0-9_-]+(?: [A-Za-z0-9_-]+)*$/.test(s);
+  const availableFor=sector=>!!base&&validSector(sector)&&(window.REKIRA_MEDIA_ALL_SECTORS===true||pilot.has(sector));
   const scope='rekira-media-count-session-v031';
   const entries=new Set(),counts=new Map(),connectionButtons=new Set();
   let grant=null,refreshTimer=null,refreshing=false,refreshAgain=false;
@@ -32,60 +33,67 @@
   function prepare(wanted,sector){
     if(!availableFor(sector)||!wanted)return null;
     const w=window.open('about:blank','_blank');
-    if(w){try{w.opener=null;w.document.body.textContent='Guardando pedido…'}catch(_){}}
+    if(w){try{w.document.body.textContent='Guardando pedido…'}catch(_){}}
     return w;
   }
-  function open(sector,id,mode,w=null,fallback=null){
-    const target=url(sector,id,mode);
-    if(!target){if(w)w.close();return;}
-    if(w&&!w.closed){w.location.replace(target);return;}
-    if(fallback){
-      fallback.replaceChildren();
-      const a=document.createElement('a');a.textContent='Pedido guardado · Abrir adjuntos';a.href=target;a.target='_blank';a.rel='noopener noreferrer';
-      fallback.append(a);return;
-    }
-    if(mode==='central'){const popup=window.open(target,'_blank','popup,width=800,height=760');if(popup){try{popup.opener=null}catch(_){}return}}
-    const a=document.createElement('a');a.href=target;a.target='_blank';a.rel='noopener noreferrer';a.click();
+  const accepted='image/jpeg,image/png,image/webp,video/mp4,video/quicktime,video/webm';
+  function picker(mode,change){
+    const input=document.createElement('input');input.type='file';input.accept='image/*,video/*';input.hidden=true;
+    if(mode==='terminal')input.setAttribute('capture','environment');else input.multiple=true;
+    input.addEventListener('change',()=>{const files=Array.from(input.files||[]);input.value='';if(!files.length)return;
+      if(files.length>8||files.some(f=>!accepted.split(',').includes(f.type)||!f.size||f.size>(f.type.startsWith('image/')?5:20)*1048576)){alert('Formato o tamaño no admitido (5 MB por foto, 20 MB por vídeo; hasta 8 archivos).');return}
+      change(files);
+    });return input;
   }
-  function connect(){
-    if(!base)return;
-    const operation=crypto.randomUUID(),target=base+'/#'+new URLSearchParams({mode:'central',action:'connect',operation,origin:location.origin});
-    const w=window.open(target,'_blank','popup,width=700,height=650');
-    if(!w){alert('Permite ventanas emergentes para conectar Multimedia.');return}
-    const cleanup=()=>{clearInterval(timer);window.removeEventListener('message',onMessage)};
+  function launch(sector,id,mode,w=null,fallback=null,files=[],ids=files.map(()=>crypto.randomUUID())){
+    if(!url(sector,id,mode)){w?.close();return}
+    const operation=crypto.randomUUID(),transfer=files.length>0;
+    const target=base+'/#'+new URLSearchParams({sector,pedido:id,mode,operation,origin:location.origin,...(transfer?{action:'transfer'}:{})});
+    if(!w||w.closed)w=window.open('about:blank','_blank','popup,width=800,height=760');
+    const retry=()=>{
+      if(!fallback){alert('No se pudo abrir Multimedia. Permite ventanas emergentes y vuelve a adjuntar.');return}
+      fallback.replaceChildren();const b=document.createElement('button');b.type='button';b.className='btn-sm';b.textContent='Reintentar adjuntar';b.onclick=()=>launch(sector,id,mode,null,fallback,files,ids);fallback.append(b);
+    };
+    if(!w){retry();return}
+    let completed=false;
+    const clean=()=>{clearInterval(timer);window.removeEventListener('message',onMessage)};
     const onMessage=e=>{
-      if(e.origin!==base||e.source!==w||e.data?.operation!==operation||e.data.type!=='rekira-metadata-grant'||!/^rk-count-[a-f0-9]{64}$/.test(e.data.token||'')||Date.parse(e.data.expiresAt)<=Date.now())return;
-      setGrant(e.data);w.postMessage({type:'rekira-metadata-ready',operation},base);cleanup();schedule();
+      if(e.origin!==base||e.source!==w||e.data?.operation!==operation)return;
+      if(mode==='central'&&e.data.type==='rekira-metadata-grant'&&/^rk-count-[a-f0-9]{64}$/.test(e.data.token||'')&&Date.parse(e.data.expiresAt)>Date.now()){setGrant(e.data);schedule();return}
+      if(e.data.sector!==sector||e.data.order!==id)return;
+      if(transfer&&e.data.type==='rekira-transfer-ready')w.postMessage({type:'rekira-transfer-files',operation,sector,order:id,files,ids},base);
+      if(transfer&&e.data.type==='rekira-transfer-complete'){completed=true;if(fallback)fallback.textContent='Adjunto enviado.';clean();schedule()}
     };
     window.addEventListener('message',onMessage);
-    const timer=setInterval(()=>{if(w.closed)cleanup()},1000);
+    const timer=setInterval(()=>{if(w.closed){clean();if(transfer&&!completed)retry();schedule()}},500);
+    w.location.replace(target);
+    if(transfer&&fallback)fallback.textContent='Enviando adjuntos…';
   }
+  function open(sector,id,mode,w=null,fallback=null,files=[]){launch(sector,id,mode,w,fallback,files)}
   function form(root,sector=null,mode='terminal'){
-    if(!base||!root)return {checked:false,reset(){},setSector(){},status:null};
+    if(!base||!root)return {checked:false,files:[],reset(){},setSector(){},status:null};
     const outer=document.createElement('div');outer.hidden=true;
-    const line=document.createElement('label');line.style.cssText='display:flex;align-items:center;gap:8px;font-size:13px;margin:6px 0;cursor:pointer';
-    const input=document.createElement('input');input.type='checkbox';input.style.cssText='width:auto;min-width:16px';
-    line.append(input,document.createTextNode(' Adjuntar fotos o vídeos al guardar'));
     const status=document.createElement('div');status.setAttribute('role','status');status.style.cssText='font-size:13px;color:inherit';
-    outer.append(line,status);
-    if(mode==='central'){
-      const b=document.createElement('button');b.type='button';b.className='btn-sm';b.textContent='Conectar multimedia';b.title='Activar el recuento privado de adjuntos de Central';
-      b.hidden=hasGrant();b.style.display=hasGrant()?'none':'inline-block';b.addEventListener('click',connect);connectionButtons.add(b);outer.append(b);
-    }
-    root.append(outer);
-    const setSector=s=>{outer.hidden=!availableFor(s);if(outer.hidden){input.checked=false;status.replaceChildren()}};
+    let selected=[],current=null;
+    const input=picker(mode,files=>{selected=files;status.textContent=files.map(f=>f.name).join(', ');});
+    const b=document.createElement('button');b.type='button';b.className=mode==='terminal'?'btn-mini':'btn-sm';b.textContent='📎 Adjuntar foto o vídeo';b.addEventListener('click',()=>input.click());
+    outer.append(b,input,status);root.append(outer);
+    const reset=()=>{selected=[];input.value='';status.replaceChildren()};
+    const setSector=s=>{if(s!==current){reset();current=s}outer.hidden=!availableFor(s)};
     setSector(sector);
-    return {get checked(){return !outer.hidden&&input.checked},reset(){input.checked=false;status.replaceChildren()},setSector,status};
+    return {get checked(){return !outer.hidden&&selected.length>0},get files(){return selected.slice()},reset,setSector,status};
   }
   function addButton(root,sector,id,mode='central',force=false){
     if(!root||!availableFor(sector)||!valid.test(id))return;
     const b=document.createElement('button');b.type='button';b.className=mode==='terminal'?'btn-mini':'btn-sm';
-    b.textContent=mode==='terminal'?'📎 Adjuntar':force?'📎 Adjuntar / historial':'📎 Multimedia';
-    b.title=mode==='terminal'?'Enviar archivos a Central':'Consultar o añadir archivos (solo Central)';
-    b.addEventListener('click',()=>open(sector,id,mode));root.append(b);
-    if(mode==='central'&&!force){
-      b.hidden=true;b.style.marginTop='4px';b.style.display='none';
-      entries.add({b,sector,id,kind:'count'});schedule();
+    b.textContent='📎 Adjuntar foto o vídeo';
+    if(mode==='terminal'){
+      const status=document.createElement('span');status.setAttribute('role','status');
+      const input=picker(mode,files=>launch(sector,id,mode,null,status,files));
+      b.addEventListener('click',()=>input.click());root.append(b,input,status);
+    }else{
+      b.title='Adjuntar o consultar fotos y vídeos de este pedido';b.addEventListener('click',()=>open(sector,id,mode));root.append(b);
+      if(!force){b.style.marginTop='4px';if(hasGrant()){b.hidden=true;b.style.display='none'}entries.add({b,sector,id,kind:'count'});schedule()}
     }
   }
   function paint(){
@@ -93,14 +101,14 @@
       if(!entry.b.isConnected){entries.delete(entry);continue}
       const item=hasGrant()?counts.get(entry.sector+'/'+entry.id):null;
       const n=item?.count||0,reserved=item?.reserved||0;
-      const visible=entry.kind==='review'?n+reserved>0:n>0;
+      const visible=entry.kind==='review'?(!item||n+reserved>0):(!item||n>0);
       entry.b.hidden=!visible;entry.b.style.display=visible?'inline-block':'none';
-      if(entry.kind==='count')entry.b.textContent='📎 Multimedia ('+n+')';
+      if(entry.kind==='count')entry.b.textContent=n?'📎 Adjuntar foto o vídeo ('+n+')':'📎 Adjuntar foto o vídeo';
     }
     connectionButtons.forEach(b=>{b.hidden=hasGrant();b.style.display=hasGrant()?'none':'inline-block'});
   }
   async function getCounts(orders){
-    if(!hasGrant()){setGrant(null);throw Error('Conecta Multimedia desde Central.')}
+    if(!hasGrant()){setGrant(null);throw Error('Abre los adjuntos desde Central.')}
     const used=grant,output=new Map();
     for(let i=0;i<orders.length;i+=200){
       const part=orders.slice(i,i+200);
@@ -168,6 +176,7 @@
       }
       throw Error('Se han recibido adjuntos. Pulsa Entregado nuevamente para decidir si conservarlos o eliminarlos.');
     }
+    if(!hasGrant()){await save('keep',crypto.randomUUID());schedule();return true;}
     return archivePopup(sector,id,save);
   }
   function reviewButton(root,sector,id,save){
