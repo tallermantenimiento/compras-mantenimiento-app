@@ -1,0 +1,181 @@
+/* REKIRA Multimedia R03.1; archivos y credenciales de dispositivo permanecen en el Worker. */
+(() => {
+  'use strict';
+  let base=null;
+  try {
+    const raw=window.REKIRA_MEDIA_WORKER;
+    if(raw){
+      const u=new URL(raw);
+      const local=['localhost','127.0.0.1'].includes(location.hostname)&&['localhost','127.0.0.1'].includes(u.hostname);
+      if((u.protocol==='https:'||local&&u.protocol==='http:')&&!u.username&&!u.password&&!u.search&&!u.hash&&u.pathname==='/')base=u.origin;
+    }
+  } catch(_){}
+  const valid=/^[A-Za-z0-9_-]{1,120}$/;
+  const pilot=new Set(Array.isArray(window.REKIRA_MEDIA_PILOT_SECTORS)?window.REKIRA_MEDIA_PILOT_SECTORS:[]);
+  const availableFor=sector=>!!base&&pilot.has(sector)&&valid.test(sector);
+  const scope='rekira-media-count-session-v031';
+  const entries=new Set(),counts=new Map(),connectionButtons=new Set();
+  let grant=null,refreshTimer=null,refreshing=false,refreshAgain=false;
+  try{const saved=JSON.parse(sessionStorage.getItem(scope)||'null');if(saved?.base===base&&/^rk-count-[a-f0-9]{64}$/.test(saved.token)&&Date.parse(saved.expiresAt)>Date.now())grant=saved}catch(_){}
+  const hasGrant=()=>!!grant&&Date.parse(grant.expiresAt)>Date.now();
+  function setGrant(g){
+    grant=g&&{base,token:g.token,expiresAt:g.expiresAt};
+    try{if(grant)sessionStorage.setItem(scope,JSON.stringify(grant));else sessionStorage.removeItem(scope)}catch(_){}
+    if(!grant)counts.clear();
+    connectionButtons.forEach(b=>{b.hidden=hasGrant();b.style.display=hasGrant()?'none':'inline-block'});
+    paint();
+  }
+  function url(sector,id,mode){
+    if(!availableFor(sector)||!valid.test(id)||!['central','terminal'].includes(mode))return null;
+    return base+'/#'+new URLSearchParams({sector,pedido:id,mode}).toString();
+  }
+  function prepare(wanted,sector){
+    if(!availableFor(sector)||!wanted)return null;
+    const w=window.open('about:blank','_blank');
+    if(w){try{w.opener=null;w.document.body.textContent='Guardando pedido…'}catch(_){}}
+    return w;
+  }
+  function open(sector,id,mode,w=null,fallback=null){
+    const target=url(sector,id,mode);
+    if(!target){if(w)w.close();return;}
+    if(w&&!w.closed){w.location.replace(target);return;}
+    if(fallback){
+      fallback.replaceChildren();
+      const a=document.createElement('a');a.textContent='Pedido guardado · Abrir adjuntos';a.href=target;a.target='_blank';a.rel='noopener noreferrer';
+      fallback.append(a);return;
+    }
+    if(mode==='central'){const popup=window.open(target,'_blank','popup,width=800,height=760');if(popup){try{popup.opener=null}catch(_){}return}}
+    const a=document.createElement('a');a.href=target;a.target='_blank';a.rel='noopener noreferrer';a.click();
+  }
+  function connect(){
+    if(!base)return;
+    const operation=crypto.randomUUID(),target=base+'/#'+new URLSearchParams({mode:'central',action:'connect',operation,origin:location.origin});
+    const w=window.open(target,'_blank','popup,width=700,height=650');
+    if(!w){alert('Permite ventanas emergentes para conectar Multimedia.');return}
+    const cleanup=()=>{clearInterval(timer);window.removeEventListener('message',onMessage)};
+    const onMessage=e=>{
+      if(e.origin!==base||e.source!==w||e.data?.operation!==operation||e.data.type!=='rekira-metadata-grant'||!/^rk-count-[a-f0-9]{64}$/.test(e.data.token||'')||Date.parse(e.data.expiresAt)<=Date.now())return;
+      setGrant(e.data);w.postMessage({type:'rekira-metadata-ready',operation},base);cleanup();schedule();
+    };
+    window.addEventListener('message',onMessage);
+    const timer=setInterval(()=>{if(w.closed)cleanup()},1000);
+  }
+  function form(root,sector=null,mode='terminal'){
+    if(!base||!root)return {checked:false,reset(){},setSector(){},status:null};
+    const outer=document.createElement('div');outer.hidden=true;
+    const line=document.createElement('label');line.style.cssText='display:flex;align-items:center;gap:8px;font-size:13px;margin:6px 0;cursor:pointer';
+    const input=document.createElement('input');input.type='checkbox';input.style.cssText='width:auto;min-width:16px';
+    line.append(input,document.createTextNode(' Adjuntar fotos o vídeos al guardar'));
+    const status=document.createElement('div');status.setAttribute('role','status');status.style.cssText='font-size:13px;color:inherit';
+    outer.append(line,status);
+    if(mode==='central'){
+      const b=document.createElement('button');b.type='button';b.className='btn-sm';b.textContent='Conectar multimedia';b.title='Activar el recuento privado de adjuntos de Central';
+      b.hidden=hasGrant();b.style.display=hasGrant()?'none':'inline-block';b.addEventListener('click',connect);connectionButtons.add(b);outer.append(b);
+    }
+    root.append(outer);
+    const setSector=s=>{outer.hidden=!availableFor(s);if(outer.hidden){input.checked=false;status.replaceChildren()}};
+    setSector(sector);
+    return {get checked(){return !outer.hidden&&input.checked},reset(){input.checked=false;status.replaceChildren()},setSector,status};
+  }
+  function addButton(root,sector,id,mode='central',force=false){
+    if(!root||!availableFor(sector)||!valid.test(id))return;
+    const b=document.createElement('button');b.type='button';b.className=mode==='terminal'?'btn-mini':'btn-sm';
+    b.textContent=mode==='terminal'?'📎 Adjuntar':force?'📎 Adjuntar / historial':'📎 Multimedia';
+    b.title=mode==='terminal'?'Enviar archivos a Central':'Consultar o añadir archivos (solo Central)';
+    b.addEventListener('click',()=>open(sector,id,mode));root.append(b);
+    if(mode==='central'&&!force){
+      b.hidden=true;b.style.marginTop='4px';b.style.display='none';
+      entries.add({b,sector,id,kind:'count'});schedule();
+    }
+  }
+  function paint(){
+    for(const entry of entries){
+      if(!entry.b.isConnected){entries.delete(entry);continue}
+      const item=hasGrant()?counts.get(entry.sector+'/'+entry.id):null;
+      const n=item?.count||0,reserved=item?.reserved||0;
+      const visible=entry.kind==='review'?n+reserved>0:n>0;
+      entry.b.hidden=!visible;entry.b.style.display=visible?'inline-block':'none';
+      if(entry.kind==='count')entry.b.textContent='📎 Multimedia ('+n+')';
+    }
+    connectionButtons.forEach(b=>{b.hidden=hasGrant();b.style.display=hasGrant()?'none':'inline-block'});
+  }
+  async function getCounts(orders){
+    if(!hasGrant()){setGrant(null);throw Error('Conecta Multimedia desde Central.')}
+    const used=grant,output=new Map();
+    for(let i=0;i<orders.length;i+=200){
+      const part=orders.slice(i,i+200);
+      const response=await fetch(base+'/api/metadata',{method:'POST',mode:'cors',credentials:'omit',cache:'no-store',headers:{Authorization:'Bearer '+used.token,'Content-Type':'application/json'},body:JSON.stringify({orders:part})});
+      if(!response.ok){if(response.status===401||response.status===403){if(grant===used)setGrant(null)}throw Error('No se pudo consultar multimedia.')}
+      const data=await response.json();
+      if(grant!==used)throw Error('La sesión multimedia ha cambiado.');
+      part.forEach(x=>output.set(x.sector+'/'+x.id,{count:0,reserved:0,history:0}));
+      for(const row of data.orders||[]){
+        const key=row.sector+'/'+row.id;if(output.has(key))output.set(key,{count:Number(row.count)||0,reserved:Number(row.reserved)||0,history:Number(row.history)||0});
+      }
+    }
+    return output;
+  }
+  async function refresh(){
+    if(refreshing){refreshAgain=true;return}
+    if(!hasGrant()){setGrant(null);return}
+    for(const e of entries)if(!e.b.isConnected)entries.delete(e);
+    const unique=[...new Map([...entries].map(e=>[e.sector+'/'+e.id,{sector:e.sector,id:e.id}])).values()];
+    if(!unique.length)return;
+    refreshing=true;
+    try{const result=await getCounts(unique);for(const [k,v] of result)counts.set(k,{...v,checked:Date.now()});paint()}
+    catch(_){/* un fallo temporal no se interpreta como cero adjuntos */}
+    finally{refreshing=false;if(refreshAgain){refreshAgain=false;schedule()}}
+  }
+  function schedule(){if(!base)return;clearTimeout(refreshTimer);refreshTimer=setTimeout(refresh,100)}
+  if(base){setInterval(()=>{if(!document.hidden)refresh()},20000);window.addEventListener('focus',schedule);document.addEventListener('visibilitychange',()=>{if(!document.hidden)schedule()})}
+  function archivePopup(sector,id,save){
+    const operation=crypto.randomUUID();
+    const target=base+'/#'+new URLSearchParams({sector,pedido:id,mode:'central',action:'archive',operation,origin:location.origin}).toString();
+    const popup=window.open(target,'_blank','popup,width=720,height=700');
+    if(!popup)return Promise.reject(Error('Permite ventanas emergentes para confirmar la entrega.'));
+    return new Promise((resolve,reject)=>{
+      let saved=false,saving=false,finished=false;
+      const clean=()=>{clearInterval(timer);window.removeEventListener('message',onMessage)};
+      const onMessage=async e=>{
+        if(e.origin!==base||e.source!==popup||e.data?.operation!==operation||e.data?.sector!==sector||e.data?.order!==id)return;
+        if(e.data.type==='rekira-archive-choice'&&!saved&&!saving&&['keep','delete','none'].includes(e.data.decision)){
+          saving=true;
+          try{await save(e.data.decision,operation);saved=true;popup.postMessage({type:'rekira-archive-saved',operation},base)}
+          catch(err){popup.postMessage({type:'rekira-archive-error',operation},base)}
+          finally{saving=false;}
+        }
+        if(e.data.type==='rekira-archive-complete'&&saved){finished=true;clean();schedule();resolve(true)}
+      };
+      window.addEventListener('message',onMessage);
+      const timer=setInterval(()=>{if(popup.closed&&!saving&&!finished){clean();schedule();if(saved){alert('Entrega guardada. Si la gestión de multimedia no se completó, revisa los adjuntos desde el histórico.');resolve(true)}else resolve(false)}},500);
+    });
+  }
+  async function deliver(sector,id,save){
+    if(!availableFor(sector))return save(null,null);
+    if(!valid.test(id))throw Error('Pedido no válido.');
+    const key=sector+'/'+id,known=counts.get(key);
+    // Solo omitir el diálogo con un recuento autenticado previo y uno nuevo justo antes de guardar.
+    // Una carga concurrente jamás se elimina: si termina entre ambas operaciones, queda para revisar en histórico.
+    if(hasGrant()&&known&&known.count+known.reserved===0&&Date.now()-known.checked<30000){
+      let current;
+      try{current=(await getCounts([{sector,id}])).get(key)}catch(_){
+        if(!confirm('No se puede consultar Multimedia. ¿Entregar conservando todos los posibles archivos para revisar después?'))return false;
+        await save('keep',crypto.randomUUID());schedule();return true;
+      }
+      counts.set(key,{...current,checked:Date.now()});paint();
+      if(current.count+current.reserved===0){
+        await save(null,null);schedule();return true;
+      }
+      throw Error('Se han recibido adjuntos. Pulsa Entregado nuevamente para decidir si conservarlos o eliminarlos.');
+    }
+    return archivePopup(sector,id,save);
+  }
+  function reviewButton(root,sector,id,save){
+    if(!availableFor(sector)||!root)return;
+    const b=document.createElement('button');b.type='button';b.className='btn-sm';b.textContent='Revisar multimedia';b.title='Resolver conservación o eliminación al entregar';
+    b.hidden=true;b.style.display='none';
+    b.onclick=()=>archivePopup(sector,id,save).catch(e=>alert(e.message));root.append(b);
+    entries.add({b,sector,id,kind:'review'});schedule();
+  }
+  window.RekiraMedia=Object.freeze({available:!!base,availableFor,prepare,open,form,addButton,deliver,reviewButton});
+})();
