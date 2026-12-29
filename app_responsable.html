@@ -76,7 +76,7 @@
   <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-auth-compat.js"></script>
   <script src="firebase-config.js"></script>
   <script src="./rekira-media-config.js?v=R05"></script>
-  <script src="./rekira-media.js?v=R05"></script>
+  <script src="./rekira-media.js?v=R052"></script>
 </head>
 <body>
 
@@ -379,6 +379,8 @@
     var wanted=terminalMedia.checked,files=terminalMedia.files,w=RekiraMedia.prepare(wanted,sectorSlug);
     btnAdd.disabled=true;
     try {
+    // Completa la lectura del archivo de Android antes de borrar el formulario.
+    if(wanted)try{await RekiraMedia.prepareFiles(files);}catch(_){if(w)w.close();alert('No se pudo leer la foto o el vídeo. Selecciona de nuevo el archivo antes de enviar el pedido.');return;}
     const doc=await db.collection('pedidos').add({
       sector: sectorSlug,
       fechaPedido: fecha,
