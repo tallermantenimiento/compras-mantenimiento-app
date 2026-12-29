@@ -54,12 +54,31 @@
     return w;
   }
   const accepted='image/jpeg,image/png,image/webp,video/mp4,video/quicktime,video/webm';
-  function picker(mode,change){
+  // Android camera/gallery files can be backed by a temporary content URI.
+  // Read them in the selecting document before clearing the input or transferring.
+  const bufferedFiles=new WeakMap();
+  function bufferFile(file){
+    let task=bufferedFiles.get(file);
+    if(!task){
+      task=(async()=>{const bytes=await file.arrayBuffer();if(bytes.byteLength!==file.size)throw Error('No se pudo leer el archivo completo.');return new File([bytes],file.name,{type:file.type,lastModified:file.lastModified});})();
+      bufferedFiles.set(file,task);task.catch(()=>{});
+    }
+    return task;
+  }
+  function prepareFiles(files){return Promise.all(files.map(file=>bufferedFiles.get(file)||Promise.resolve(file)));}
+  function picker(mode,change,shouldBuffer=()=>false){
     const input=document.createElement('input');input.type='file';input.accept='image/*,video/*';input.hidden=true;
     if(mode==='terminal')input.setAttribute('capture','environment');else input.multiple=true;
-    input.addEventListener('change',()=>{const files=Array.from(input.files||[]);input.value='';if(!files.length)return;
-      if(files.length>8||files.some(f=>!accepted.split(',').includes(f.type)||!f.size||f.size>(f.type.startsWith('image/')?5:20)*1048576)){alert('Formato o tamaño no admitido (5 MB por foto, 20 MB por vídeo; hasta 8 archivos).');return}
-      change(files);
+    let selection=0;
+    input.addEventListener('change',()=>{const seq=++selection,files=Array.from(input.files||[]);if(!files.length)return;
+      if(files.length>8||files.some(f=>!accepted.split(',').includes(f.type)||!f.size||f.size>(f.type.startsWith('image/')?5:20)*1048576)){input.value='';alert('Formato o tamaño no admitido (5 MB por foto, 20 MB por vídeo; hasta 8 archivos).');return}
+      if(shouldBuffer()){
+        const ready=Promise.all(files.map(bufferFile));
+        ready.then(()=>{if(seq===selection)input.value='';},()=>{if(seq===selection)input.value='';});
+        // Keep the user gesture: open the popup synchronously; send only after
+        // the memory-backed files have been created.
+        change(files);
+      }else{input.value='';change(files);}
     });return input;
   }
   function launch(sector,id,mode,w=null,fallback=null,files=[],ids=files.map(()=>crypto.randomUUID())){
@@ -72,18 +91,31 @@
       fallback.replaceChildren();const b=document.createElement('button');b.type='button';b.className='btn-sm';b.textContent='Reintentar adjuntar';b.onclick=()=>launch(sector,id,mode,null,fallback,files,ids);fallback.append(b);
     };
     if(!w){retry();return}
-    let completed=false;
+    let completed=false,sending=false,directFallback=false;
     const clean=()=>{clearInterval(timer);window.removeEventListener('message',onMessage)};
     const onMessage=async e=>{
       if(e.origin!==base||e.source!==w||e.data?.operation!==operation)return;
       if(privatePin&&e.data.type==='rekira-pin-request'&&e.data.sector===sector&&e.data.order===id){try{const token=await terminalToken(sector);if(!w.closed)w.postMessage({type:'rekira-pin-session',operation,sector,order:id,token},base)}catch(err){if(!w.closed)w.postMessage({type:'rekira-pin-error',operation,sector,order:id,message:err.message},base)}return}
       if(mode==='central'&&e.data.type==='rekira-metadata-grant'&&/^rk-count-[a-f0-9]{64}$/.test(e.data.token||'')&&Date.parse(e.data.expiresAt)>Date.now()){setGrant(e.data);schedule();return}
       if(e.data.sector!==sector||e.data.order!==id)return;
-      if(transfer&&e.data.type==='rekira-transfer-ready')w.postMessage({type:'rekira-transfer-files',operation,sector,order:id,files,ids},base);
+      if(transfer&&e.data.type==='rekira-transfer-ready'&&!sending&&!directFallback){
+        if(!privatePin){w.postMessage({type:'rekira-transfer-files',operation,sector,order:id,files,ids},base);return;}
+        sending=true;
+        try{
+          const ready=await prepareFiles(files);
+          if(!w.closed)w.postMessage({type:'rekira-transfer-files',operation,sector,order:id,files:ready,ids},base);
+        }catch(err){
+          // Nothing has been sent yet: direct camera/gallery selection in the
+          // authorized Worker window is safe, with no duplicate attachment.
+          directFallback=true;
+          if(fallback)fallback.textContent='No se pudo leer la foto del terminal. Selecciónala directamente en Multimedia.';
+          if(!w.closed)w.location.replace(base+'/?rk-direct='+encodeURIComponent(operation)+'#'+new URLSearchParams({sector,pedido:id,mode,operation,origin:location.origin,...(privatePin?{pin:'1'}:{})}).toString());
+        }
+      }
       if(transfer&&e.data.type==='rekira-transfer-complete'){completed=true;if(fallback)fallback.textContent='Adjunto enviado.';clean();schedule()}
     };
     window.addEventListener('message',onMessage);
-    const timer=setInterval(()=>{if(w.closed){clean();if(transfer&&!completed)retry();schedule()}},500);
+    const timer=setInterval(()=>{if(w.closed){clean();if(transfer&&!completed&&!directFallback)retry();schedule()}},500);
     w.location.replace(target);
     if(transfer&&fallback)fallback.textContent='Enviando adjuntos…';
   }
@@ -93,7 +125,7 @@
     const outer=document.createElement('div');outer.hidden=true;
     const status=document.createElement('div');status.setAttribute('role','status');status.style.cssText='font-size:13px;color:inherit';
     let selected=[],current=null;
-    const input=picker(mode,files=>{selected=files;status.textContent=files.map(f=>f.name).join(', ');});
+    const input=picker(mode,files=>{selected=files;status.textContent=files.map(f=>f.name).join(', ');},()=>mode==='terminal'&&privateTerminals.has(current));
     const b=document.createElement('button');b.type='button';b.className=mode==='terminal'?'btn-mini':'btn-sm';b.textContent='📎 Adjuntar foto o vídeo';b.addEventListener('click',()=>input.click());
     outer.append(b,input,status);root.append(outer);
     const reset=()=>{selected=[];input.value='';status.replaceChildren()};
@@ -107,7 +139,7 @@
     b.textContent='📎 Adjuntar foto o vídeo';
     if(mode==='terminal'){
       const status=document.createElement('span');status.setAttribute('role','status');
-      const input=picker(mode,files=>launch(sector,id,mode,null,status,files));
+      const input=picker(mode,files=>launch(sector,id,mode,null,status,files),()=>privateTerminals.has(sector));
       b.addEventListener('click',()=>input.click());root.append(b,input,status);
     }else{
       b.title='Adjuntar o consultar fotos y vídeos de este pedido';b.addEventListener('click',()=>open(sector,id,mode));root.append(b);
@@ -225,5 +257,5 @@
     b.onclick=()=>archivePopup(sector,id,save).catch(e=>alert(e.message));root.append(b);
     entries.add({b,sector,id,kind:'review'});schedule();
   }
-  window.RekiraMedia=Object.freeze({available:!!base,availableFor,prepare,open,form,addButton,deliver,reviewButton,usePrivateTerminal,loginTerminal,adminPin});
+  window.RekiraMedia=Object.freeze({available:!!base,availableFor,prepare,prepareFiles,open,form,addButton,deliver,reviewButton,usePrivateTerminal,loginTerminal,adminPin});
 })();
