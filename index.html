@@ -2187,7 +2187,7 @@ document.getElementById('comprasMostrarMas').addEventListener('click',()=>{compr
       }else if(a.type==='SET_STATUS'){
         const id=text(a.orderId).trim(),estado=text(a.estado).trim();if(!ids.has(id))throw new Error('No encuentro ese pedido en los datos actuales.');
         if(!['pendiente','pedido','recibido','entregado'].includes(estado))throw new Error('Estado no permitido.');
-        if(estado==='entregado'&&RekiraMedia.availableFor(([...snap.pedidosActivos,...snap.pedidosEntregadosRecientes].find(o=>o.id===id)||{}).sector))throw Error('Confirma la entrega manualmente desde Central para decidir qué hacer con multimedia.');const patch={estado};if(estado==='entregado')patch.fechaRecibido=new Date().toLocaleString('es-ES');await db.collection('pedidos').doc(id).update(patch);
+        const patch={estado};if(estado==='entregado'){patch.fechaRecibido=new Date().toLocaleString('es-ES');if(RekiraMedia.availableFor(([...snap.pedidosActivos,...snap.pedidosEntregadosRecientes].find(o=>o.id===id)||{}).sector)){patch.mediaArchiveDecision='keep';patch.mediaArchiveOperation=crypto.randomUUID();patch.mediaArchiveDecidedAt=firebase.firestore.FieldValue.serverTimestamp();}}await db.collection('pedidos').doc(id).update(patch);
       }else if(a.type==='SET_COMPANY'){
         const id=text(a.orderId).trim(),empresa=text(a.empresa).trim();if(!ids.has(id))throw new Error('No encuentro ese pedido en los datos actuales.');
         const exists=snap.empresas.some(e=>norm(e.nombre)===norm(empresa));if(!exists)throw new Error('La empresa indicada no existe.');

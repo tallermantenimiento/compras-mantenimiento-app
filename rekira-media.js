@@ -101,7 +101,7 @@
       if(!entry.b.isConnected){entries.delete(entry);continue}
       const item=hasGrant()?counts.get(entry.sector+'/'+entry.id):null;
       const n=item?.count||0,reserved=item?.reserved||0;
-      const visible=entry.kind==='review'?(!item||n+reserved>0):(!item||n>0);
+      const visible=entry.kind==='review'?(!!item&&n+reserved>0):(!item||n>0);
       entry.b.hidden=!visible;entry.b.style.display=visible?'inline-block':'none';
       if(entry.kind==='count')entry.b.textContent=n?'📎 Adjuntar foto o vídeo ('+n+')':'📎 Adjuntar foto o vídeo';
     }
