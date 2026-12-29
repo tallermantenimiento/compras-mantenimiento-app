@@ -22,3 +22,20 @@ CREATE TRIGGER IF NOT EXISTS media_order_sector BEFORE INSERT ON media BEGIN
  SELECT CASE WHEN EXISTS (SELECT 1 FROM media WHERE order_id=NEW.order_id AND sector<>NEW.sector)
  THEN RAISE(ABORT,'order_sector_mismatch') END;
 END;
+
+-- R03.1: códigos de alta de un solo uso y credenciales revocables por dispositivo.
+-- Se almacenan exclusivamente hashes SHA-256 de secretos aleatorios de 256 bits.
+CREATE TABLE IF NOT EXISTS media_devices (
+ id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE,
+ role TEXT NOT NULL CHECK(role IN ('central','terminal')), sector TEXT,
+ actor TEXT NOT NULL, created_at TEXT NOT NULL, revoked_at TEXT
+);
+CREATE TABLE IF NOT EXISTS media_enrollments (
+ code_hash TEXT PRIMARY KEY, role TEXT NOT NULL CHECK(role IN ('central','terminal')),
+ sector TEXT, actor TEXT NOT NULL, expires_at TEXT NOT NULL,
+ consumed_at TEXT, device_id TEXT
+);
+CREATE TABLE IF NOT EXISTS media_metadata_sessions (
+ token_hash TEXT PRIMARY KEY, owner_hash TEXT NOT NULL, expires_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS media_metadata_expiry ON media_metadata_sessions(expires_at);

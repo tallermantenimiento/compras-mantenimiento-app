@@ -107,3 +107,56 @@ test('R03: una entrega durante una carga impide publicarla al finalizar',async()
  assert.equal((await request(central,route+'/0')).status,404);
  assert.equal((await request(central,route,'DELETE')).status,200);
 });
+
+test('R03.1 alta de un solo uso, rol/sector correctos, secreto no almacenado en claro',async()=>{
+ const code='rk-enroll-'+ 'a'.repeat(64),digest=await sha(code);
+ sql.prepare('INSERT INTO media_enrollments(code_hash,role,sector,actor,expires_at) VALUES(?,?,?,?,?)').run(digest,'terminal','a','Dispositivo piloto terminal',new Date(Date.now()+3600000).toISOString());
+ const body=(mode,sector)=>JSON.stringify({code,mode,sector});
+ assert.equal((await request(null,'/api/enroll','POST',body('terminal','b'))).status,401);
+ assert.equal((await request(null,'/api/enroll','POST',body('central','a'))).status,401);
+ const issued=await request(null,'/api/enroll','POST',body('terminal','a'));
+ assert.equal(issued.status,200);const {token}=await issued.json();assert.match(token,/^rk-device-[a-f0-9]{64}$/);
+ assert.equal((await request(null,'/api/enroll','POST',body('terminal','a'))).status,401);
+ const device=sql.prepare('SELECT * FROM media_devices WHERE token_hash=?').get(await sha(token));assert.ok(device);assert.equal(device.actor,'Dispositivo piloto terminal');assert.notEqual(device.token_hash,token);
+ assert.equal((await request(token,'/api/session')).status,200);
+ assert.equal((await request(token,path)).status,403);
+ assert.equal((await request(token,'/api/metadata-session','POST')).status,403);
+ sql.prepare('UPDATE media_devices SET revoked_at=? WHERE id=?').run(new Date().toISOString(),device.id);
+ assert.equal((await request(token,'/api/session')).status,401);
+});
+test('R03.1 códigos caducados y orígenes ajenos no activan dispositivo',async()=>{
+ const code='rk-enroll-'+ 'b'.repeat(64);
+ sql.prepare('INSERT INTO media_enrollments(code_hash,role,sector,actor,expires_at) VALUES(?,?,?,?,?)').run(await sha(code),'central',null,'Central caducada',new Date(Date.now()-1000).toISOString());
+ assert.equal((await request(null,'/api/enroll','POST',JSON.stringify({code,mode:'central'}))).status,401);
+ assert.equal((await request(null,'/api/enroll','POST',JSON.stringify({code,mode:'central'}),{Origin:'https://otro.example'})).status,403);
+});
+test('R03.1 recuento privado por lotes: solo Central, sin contenido ni autorización de descarga',async()=>{
+ const code='rk-enroll-'+ 'c'.repeat(64);
+ sql.prepare('INSERT INTO media_enrollments(code_hash,role,sector,actor,expires_at) VALUES(?,?,?,?,?)').run(await sha(code),'central',null,'Central piloto','2099-01-01T00:00:00.000Z');
+ const issued=await request(null,'/api/enroll','POST',JSON.stringify({code,mode:'central'}));assert.equal(issued.status,200);
+ const {token}=await issued.json(),owner=await sha(token);
+ env.CENTRAL_ORIGIN='https://central.example';
+ const route='/api/metadata',body=JSON.stringify({orders:[{sector:'a',id:'orderA'},{sector:'b',id:'orderB'},{sector:'a',id:'noexiste'}]});
+ assert.equal((await request(a,'/api/metadata-session','POST')).status,403);
+ const grant=await request(token,'/api/metadata-session','POST');assert.equal(grant.status,200);const g=await grant.json();assert.match(g.token,/^rk-count-[a-f0-9]{64}$/);
+ assert.equal((await request(g.token,'/api/session')).status,401);
+ assert.equal((await request(g.token,path)).status,401);
+ assert.equal((await request(g.token,path+'/'+id2+'/0')).status,401);
+ assert.equal((await request(g.token,path+'/'+id2,'DELETE')).status,401);
+ assert.equal((await request(token,route,'POST',body,{Origin:env.CENTRAL_ORIGIN})).status,401);
+ assert.equal((await request(g.token,route,'POST',body,{Origin:'https://otro.example'})).status,403);
+ const preflight=await request(null,route,'OPTIONS',null,{Origin:env.CENTRAL_ORIGIN});assert.equal(preflight.status,204);assert.equal(preflight.headers.get('access-control-allow-origin'),env.CENTRAL_ORIGIN);
+ const r=await request(g.token,route,'POST',body,{Origin:env.CENTRAL_ORIGIN});assert.equal(r.status,200);assert.equal(r.headers.get('access-control-allow-origin'),env.CENTRAL_ORIGIN);
+ const rows=(await r.json()).orders;assert.equal(rows.length,2);
+ for(const row of rows){assert.deepEqual(Object.keys(row).sort(),['count','history','id','reserved','sector']);assert.equal(row.count,sql.prepare('SELECT count(*) n FROM media WHERE sector=? AND order_id=? AND ready=1 AND deleted_at IS NULL').get(row.sector,row.id).n)}
+ sql.prepare('UPDATE media_devices SET revoked_at=? WHERE token_hash=?').run(new Date().toISOString(),owner);
+ assert.equal((await request(g.token,route,'POST',body,{Origin:env.CENTRAL_ORIGIN})).status,401);
+});
+test('R03.1 recuento de sesión caducado o sin origen autorizado no expone metadatos',async()=>{
+ env.CENTRAL_ORIGIN='https://central.example';
+ const g=await(await request(central,'/api/metadata-session','POST')).json();
+ sql.prepare('UPDATE media_metadata_sessions SET expires_at=? WHERE token_hash=?').run(new Date(Date.now()-10000).toISOString(),await sha(g.token));
+ const body=JSON.stringify({orders:[{sector:'a',id:'orderA'}]});
+ assert.equal((await request(g.token,'/api/metadata','POST',body,{Origin:env.CENTRAL_ORIGIN})).status,401);
+ assert.equal((await request(g.token,'/api/metadata','POST',body)).status,403);
+});

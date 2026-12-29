@@ -15,3 +15,13 @@ Este método es viable solo si la lectura por las reglas actuales está permitid
 
 ## Respaldo
 Rama respaldo-rekira-20261228, commit df37725f1f965b3da7cc395dc9386f108f46eb1e. Mantener intactas main y R02. R03 no ejecuta migraciones de pedidos.
+
+## R03.1 — piloto limitado y aspecto de Central
+- Conserva la rama `respaldo-rekira-20261228` y la base D1 existente; no escribe reglas Firebase ni pedidos en la fase de preparación.
+- Añade tablas idempotentes `media_devices`, `media_enrollments` y `media_metadata_sessions`. Ejecutar solo las nuevas declaraciones CREATE TABLE/INDEX sobre D1 exclusivo. No hay migración ni eliminación de registros.
+- El alta de un dispositivo requiere un código aleatorio de un solo uso, con caducidad; solo se guarda su SHA-256. El código se intercambia por una credencial aleatoria revocable, guardada exclusivamente en el navegador del Worker. No se reutiliza el PIN.
+- El listado de Central se conecta explícitamente una vez por sesión. Recibe una credencial de alcance exclusivo de recuentos con caducidad de ocho horas, válida solo en el origen configurado. No autoriza consultar archivos, nombres, autores, descarga, subida, eliminación ni gestión del pedido. La sesión se conserva durante recargas en la pestaña; los archivos permanecen en el Worker. No se añade metadata de adjuntos a Firebase.
+- Configuración piloto: únicamente el sector `construccion`. Se mantienen todas las rutas existentes. Central muestra el botón bajo Material solo cuando el recuento privado confirma adjuntos; para subir desde un pedido existente o recuperar el historial, usar Editar → Adjuntar / historial. La terminal solo muestra Adjuntar para el sector piloto. No hay cambios en otros sectores.
+- Si el recuento autenticado confirma cero adjuntos y cero cargas, se guarda la entrega sin un diálogo separado. Si se desconoce el recuento o existen archivos, se usa el diálogo de archivado del Worker. Si hay un error de consulta al confirmar cero, se puede conservar explícitamente todo, nunca borrar por error.
+- No se incluyen claves, códigos, archivos ni contraseñas en GitHub. Códigos de alta se distribuyen por canal privado. Para revocar un equipo, actualizar `media_devices.revoked_at` en la base exclusiva. Una sesión de recuento deja de ser válida al revocar el dispositivo.
+- Probar la candidata sin tráfico de datos reales con `node --test multimedia/test.mjs multimedia/frontend-test.mjs` y `node multimedia/browser-test.mjs`; validar en el navegador la activación del Worker, la vinculación y el dispositivo piloto antes de publicar la URL en main.

@@ -75,8 +75,8 @@
   <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-auth-compat.js"></script>
   <script src="firebase-config.js"></script>
-  <script src="./rekira-media-config.js?v=R02"></script>
-  <script src="./rekira-media.js?v=R02"></script>
+  <script src="./rekira-media-config.js?v=R031"></script>
+  <script src="./rekira-media.js?v=R031"></script>
 </head>
 <body>
 
@@ -172,7 +172,7 @@
   var inpRef = document.getElementById('inpRef');
   var inpMat = document.getElementById('inpMat');
   var btnAdd = document.getElementById('btnAdd');
-  var terminalMedia = RekiraMedia.form(inpMat.parentElement);
+  var terminalMedia = RekiraMedia.form(inpMat.parentElement,sectorSlug,'terminal');
   var listaPend = document.getElementById('listaPend');
   var listaRec = document.getElementById('listaRec');
   var badgePend = document.getElementById('badgePend');
@@ -359,7 +359,7 @@
       alert('Escribe al menos referencia o material.'); return;
     }
     var fecha = new Date().toLocaleString('es-ES');
-    var wanted=terminalMedia.checked,w=RekiraMedia.prepare(wanted);
+    var wanted=terminalMedia.checked,w=RekiraMedia.prepare(wanted,sectorSlug);
     btnAdd.disabled=true;
     try {
     const doc=await db.collection('pedidos').add({

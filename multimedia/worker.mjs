@@ -9,14 +9,74 @@ const baseHeaders={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'
 function json(body,status=200){return Response.json(body,{status,headers:baseHeaders});}
 class HttpError extends Error{constructor(status,msg){super(msg);this.status=status;}}
 function requireThat(ok,status,msg){if(!ok)throw new HttpError(status,msg);}
+const randomToken=prefix=>prefix+hex(crypto.getRandomValues(new Uint8Array(32)));
+async function identity(digest,env){
+ let entries;try{entries=JSON.parse(env.MEDIA_KEYS_JSON||'{}');}catch{throw new HttpError(503,'Configuración multimedia incompleta.');}
+ let entry=Object.hasOwn(entries,digest)?entries[digest]:null;
+ if(!entry)entry=await env.MEDIA.prepare('SELECT role,sector,actor FROM media_devices WHERE token_hash=? AND revoked_at IS NULL').bind(digest).first();
+ requireThat(entry&&['central','terminal'].includes(entry.role)&&typeof entry.actor==='string'&&entry.actor.length>0&&entry.actor.length<=100,401,'Clave multimedia no válida.');
+ if(entry.role==='terminal')requireThat(IDENT.test(entry.sector||''),401,'Sector no autorizado.');
+ return {...entry,digest};
+}
 async function authorize(req,env){
  const secret=req.headers.get('Authorization')?.match(/^Bearer ([A-Za-z0-9_-]{32,128})$/)?.[1];
  requireThat(secret,401,'Acceso multimedia requerido.');
- let entries;try{entries=JSON.parse(env.MEDIA_KEYS_JSON||'{}');}catch{throw new HttpError(503,'Configuración multimedia incompleta.');}
- const digest=await hash(secret),entry=Object.hasOwn(entries,digest)?entries[digest]:null;
- requireThat(entry&&['central','terminal'].includes(entry.role)&&typeof entry.actor==='string'&&entry.actor.length>0&&entry.actor.length<=100,401,'Clave multimedia no válida.');
- if(entry.role==='terminal')requireThat(IDENT.test(entry.sector||''),401,'Sector no autorizado.');
- return entry;
+ return identity(await hash(secret),env);
+}
+async function bodyJSON(req,max=2048){
+ try{return JSON.parse(new TextDecoder().decode(await readBounded(req,max)));}
+ catch(e){if(e instanceof HttpError)throw e;throw new HttpError(400,'Datos no válidos.');}
+}
+async function enroll(req,env){
+ const data=await bodyJSON(req);
+ requireThat(/^rk-enroll-[a-f0-9]{64}$/.test(data?.code||'')&&['central','terminal'].includes(data?.mode),401,'Código de alta no válido o caducado.');
+ const sector=data.mode==='terminal'?data.sector:null;
+ requireThat(data.mode==='central'||IDENT.test(sector||''),400,'Sector no válido.');
+ const digest=await hash(data.code),token=randomToken('rk-device-'),tokenHash=await hash(token),id=crypto.randomUUID(),now=new Date().toISOString();
+ const db=env.MEDIA;
+ await db.batch([
+  db.prepare("UPDATE media_enrollments SET consumed_at=?,device_id=? WHERE code_hash=? AND role=? AND (role='central' OR sector=?) AND consumed_at IS NULL AND expires_at>?").bind(now,id,digest,data.mode,sector,now),
+  db.prepare('INSERT INTO media_devices(id,token_hash,role,sector,actor,created_at) SELECT ?,?,role,sector,actor,? FROM media_enrollments WHERE code_hash=? AND device_id=? AND consumed_at=?').bind(id,tokenHash,now,digest,id,now)
+ ]);
+ const created=await db.prepare('SELECT id FROM media_devices WHERE id=? AND token_hash=?').bind(id,tokenHash).first();
+ requireThat(created,401,'Código de alta no válido para este dispositivo, ya utilizado o caducado.');
+ return json({token});
+}
+async function issueMetadata(user,env){
+ requireThat(user.role==='central',403,'Solo Central puede consultar los recuentos.');
+ const token=randomToken('rk-count-'),digest=await hash(token),expiresAt=new Date(Date.now()+8*3600000).toISOString();
+ const db=env.MEDIA;
+ await db.batch([
+  db.prepare('DELETE FROM media_metadata_sessions WHERE expires_at<=?').bind(new Date().toISOString()),
+  db.prepare('INSERT INTO media_metadata_sessions(token_hash,owner_hash,expires_at) VALUES(?,?,?)').bind(digest,user.digest,expiresAt)
+ ]);
+ return json({token,expiresAt});
+}
+function corsHeaders(origin){return {'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Methods':'POST, OPTIONS','Access-Control-Allow-Headers':'Authorization, Content-Type','Access-Control-Max-Age':'600','Vary':'Origin'};}
+async function metadata(req,env){
+ const origin=req.headers.get('Origin');
+ if(!origin||origin!==env.CENTRAL_ORIGIN)return json({error:'Origen no autorizado.'},403);
+ const cors=corsHeaders(origin);
+ if(req.method==='OPTIONS')return new Response(null,{status:204,headers:{...baseHeaders,...cors}});
+ const result=(body,status=200)=>Response.json(body,{status,headers:{...baseHeaders,...cors}});
+ try{
+  requireThat(req.method==='POST',405,'Operación no admitida.');
+  const token=req.headers.get('Authorization')?.match(/^Bearer (rk-count-[a-f0-9]{64})$/)?.[1];
+  requireThat(token,401,'Conecta multimedia desde Central.');
+  const session=await env.MEDIA.prepare('SELECT owner_hash FROM media_metadata_sessions WHERE token_hash=? AND expires_at>?').bind(await hash(token),new Date().toISOString()).first();
+  requireThat(session,401,'Sesión multimedia caducada.');
+  const owner=await identity(session.owner_hash,env);
+  requireThat(owner.role==='central',403,'Solo Central puede consultar los recuentos.');
+  const data=await bodyJSON(req,60000);
+  requireThat(Array.isArray(data?.orders)&&data.orders.length<=200&&data.orders.every(x=>typeof x.sector==='string'&&typeof x.id==='string'&&IDENT.test(x.sector)&&IDENT.test(x.id)),400,'Pedidos no válidos.');
+  const orders=[...new Map(data.orders.map(x=>[x.sector+'/'+x.id,x])).values()],out=[];
+  for(let i=0;i<orders.length;i+=40){
+   const part=orders.slice(i,i+40),where=part.map(()=>'(sector=? AND order_id=?)').join(' OR ');
+   const rows=await env.MEDIA.prepare("SELECT sector,order_id AS id,SUM(CASE WHEN ready=1 AND deleted_at IS NULL THEN 1 ELSE 0 END) AS count,SUM(CASE WHEN ready=0 AND deleted_at IS NULL AND expires_at>? THEN 1 ELSE 0 END) AS reserved,SUM(CASE WHEN deleted_at IS NOT NULL THEN 1 ELSE 0 END) AS history FROM media WHERE "+where+" GROUP BY sector,order_id").bind(new Date().toISOString(),...part.flatMap(x=>[x.sector,x.id])).all();
+   out.push(...(rows.results||[]));
+  }
+  return result({orders:out});
+ }catch(e){return e instanceof HttpError?result({error:e.message},e.status):result({error:'Recuento multimedia no disponible.'},503);}
 }
 // R03: only the normal Firestore client dataplane; existing Security Rules apply.
 export function makeOrderVerifier(fetcher=fetch){
@@ -62,9 +122,12 @@ export function makeHandler({verify=verifyOrder}={}){
     return new Response(page(nonce,env.CENTRAL_ORIGIN||''),{headers:{...baseHeaders,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; script-src 'nonce-"+nonce+"'; style-src 'nonce-"+nonce+"'; connect-src 'self'; img-src blob:; media-src blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"}});
    }
    if(!url.pathname.startsWith('/api/'))return json({error:'No encontrado.'},404);
+   if(url.pathname==='/api/metadata')return metadata(req,env);
    requireThat(!req.headers.get('Origin')||req.headers.get('Origin')===url.origin,403,'Origen no autorizado.');
+   if(url.pathname==='/api/enroll'&&req.method==='POST')return await enroll(req,env);
    const user=await authorize(req,env);
    if(url.pathname==='/api/session'&&req.method==='GET')return json({role:user.role,sector:user.sector||null,actor:user.actor});
+   if(url.pathname==='/api/metadata-session'&&req.method==='POST')return await issueMetadata(user,env);
    const [,api,resource,sector,order,id,part,extra]=url.pathname.split('/');
    requireThat(api==='api'&&resource==='orders'&&!extra&&IDENT.test(sector||'')&&IDENT.test(order||''),404,'Ruta no válida.');
    if(user.role==='terminal'){

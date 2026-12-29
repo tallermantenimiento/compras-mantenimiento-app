@@ -1,0 +1,33 @@
+name: REKIRA multimedia - pruebas aisladas
+on:
+  push:
+    branches:
+      - candidata-rekira-multimedia-r03
+    paths:
+      - "multimedia/**"
+      - "rekira-media*.js"
+      - "index.html"
+      - "app_responsable.html"
+      - ".github/workflows/rekira-multimedia-qa.yml"
+permissions:
+  contents: read
+jobs:
+  qa:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Validar API, permisos, alta y listado
+        run: node --test multimedia/test.mjs multimedia/frontend-test.mjs
+      - name: Instalar Chromium de Playwright
+        run: |
+          npm install --no-save --ignore-scripts playwright@1.62.1
+          npx playwright install --with-deps chromium
+      - name: Comprobar ffmpeg
+        run: |
+          command -v ffmpeg || (sudo apt-get update && sudo apt-get -y install ffmpeg)
+      - name: Simulación navegador sin Firebase ni Cloudflare
+        run: node multimedia/browser-test.mjs
