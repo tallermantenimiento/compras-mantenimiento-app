@@ -58,7 +58,7 @@ try{
  const listing=await context.newPage();listing.on('pageerror',e=>errors.push(e.message));await listing.goto(env.CENTRAL_ORIGIN);
  assert.equal(await listing.locator('#with button').isVisible(),true);assert.equal(await listing.locator('#empty button').isVisible(),true);
  const popupPromise=listing.waitForEvent('popup');await listing.locator('#with button').click();const popup=await popupPromise;
- await listing.locator('#with button').waitFor({state:'visible'});assert.equal(await listing.locator('#with button').textContent(),'📎 Adjuntar foto o vídeo (2)');assert.equal(await listing.locator('#empty button').isVisible(),false);
+ await listing.waitForFunction(()=>document.querySelector('#with button').textContent.includes('(2)'));assert.equal(await listing.locator('#with button').textContent(),'📎 Adjuntar foto o vídeo (2)');assert.equal(await listing.locator('#empty button').isVisible(),false);
  assert.equal(await listing.getByRole('button',{name:'Conectar multimedia'}).count(),0);await popup.close();
  await listing.reload();await listing.locator('#with button').waitFor({state:'visible'});assert.equal(await listing.locator('#empty button').isVisible(),false);
  assert.equal(db.prepare('SELECT count(*) n FROM media_devices').get().n,2);
@@ -70,7 +70,7 @@ try{
    await listing.locator(form+' input').setInputFiles(jpg);
    const p=listing.waitForEvent('popup');await listing.locator(saveButton).click();const transfer=await p;
    transfer.on('pageerror',e=>errors.push(e.message));
-   await listing.locator(form+' [role=status]').getByText('Adjunto enviado.').waitFor();
+   await listing.waitForFunction(sel=>document.querySelector(sel+' [role=status]').textContent==='Adjunto enviado.',form);
    assert.equal(db.prepare('SELECT count(*) n FROM media WHERE ready=1 AND deleted_at IS NULL').get().n,before+1);
  }
  assert.equal(errors.length,0,errors.join('; '));
