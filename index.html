@@ -820,14 +820,23 @@ main{max-width:1400px;}
   const nuevoSectorNombre=document.getElementById('nuevoSectorNombre');
   const nuevoSectorPassword=document.getElementById('nuevoSectorPassword');
   const pinMigrationEnabled=window.REKIRA_MEDIA_PIN_MIGRATION===true;
-  const migrationBtn=document.createElement('button');migrationBtn.type='button';migrationBtn.className='btn-sm';migrationBtn.textContent='Activar acceso multimedia con códigos actuales';migrationBtn.hidden=true;
+  // R05.1: alcance aprobado para esta migración; TONI no participa.
+  const PIN_MIGRATION_SECTORS=Object.freeze(['fontaneria','construccion','electricidad','electro-mecanico','gastos-comunes','los-del-hierros','palets','pintura','pladur']);
+  function pinMigrationPlan(rows){
+    const missing=PIN_MIGRATION_SECTORS.filter(slug=>rows.filter(x=>x.slug===slug).length!==1);
+    if(missing.length)throw Error('No se han identificado de forma inequívoca los nueve sectores autorizados. No se ha modificado nada: '+missing.join(', '));
+    const pending=PIN_MIGRATION_SECTORS.map(slug=>rows.find(x=>x.slug===slug)).filter(x=>!x.rekiraPinMarker);
+    const invalid=pending.filter(x=>typeof x.password!=='string'||!x.password.trim());
+    if(invalid.length)throw Error('Falta el código actual en '+invalid.map(x=>x.nombre||x.slug).join(', ')+'. No se ha modificado ningún sector.');
+    return pending;
+  }
+  const migrationBtn=document.createElement('button');migrationBtn.type='button';migrationBtn.className='btn-sm';migrationBtn.textContent='Activar multimedia en los 9 sectores (Toni excluido)';migrationBtn.hidden=true;
   document.getElementById('adminSectoresBody')?.prepend(migrationBtn);
   migrationBtn.onclick=async()=>{
-    const pending=sectoresCache.filter(x=>!x.rekiraPinMarker);
-    if(!pending.length)return;
-    const missing=pending.filter(x=>!x.password);
-    if(missing.length){alert('Hay sectores sin código: '+missing.map(x=>x.nombre).join(', ')+'. Configura su código habitual antes de migrar.');return;}
-    if(!confirm('Se conservarán los códigos actuales y se retirarán de los datos públicos. Los terminales accederán con el código que ya tienen guardado. ¿Continuar?'))return;
+    let pending;
+    try{pending=pinMigrationPlan(sectoresCache);}catch(err){alert(err.message);return;}
+    if(!pending.length){alert('Los nueve sectores autorizados ya tienen acceso multimedia privado. Toni sigue sin cambios.');return;}
+    if(!confirm('Se conservarán los códigos actuales de '+pending.length+' sector(es) autorizado(s). Toni y el resto de sectores quedan sin cambios. Los terminales usarán su código habitual. ¿Continuar?'))return;
     migrationBtn.disabled=true;
     try{
       const payload=pending.map(x=>({sector:x.slug,pin:x.password}));
@@ -842,7 +851,7 @@ main{max-width:1400px;}
           pending.forEach((x,i)=>tx.update(refs[i],{password:marks.get(x.slug),rekiraPinMarker:marks.get(x.slug)}));
         });
       });
-      alert('Accesos migrados. Los terminales conservarán su código habitual.');
+      alert('Accesos autorizados migrados. Los terminales conservarán su código habitual. Toni no se ha modificado.');
     }catch(err){alert(err.message||'No se pudo completar la migración.');}
     finally{migrationBtn.disabled=false;}
   };
@@ -1048,7 +1057,7 @@ main{max-width:1400px;}
   }
 
   function renderSectores(){
-    tbodySectores.innerHTML=''; const sc=sectoresCache||[]; migrationBtn.hidden=!pinMigrationEnabled||!sc.length||sc.every(x=>!!x.rekiraPinMarker); recoveryBtn.hidden=window.REKIRA_MEDIA_PIN_RECOVERY!==true||!sc.some(x=>!!x.rekiraPinMarker); badgeSectores.textContent=sc.length+(sc.length===1?' sector':' sectores');
+    tbodySectores.innerHTML=''; const sc=sectoresCache||[]; migrationBtn.hidden=!pinMigrationEnabled||!sc.length||PIN_MIGRATION_SECTORS.every(slug=>sc.some(x=>x.slug===slug&&!!x.rekiraPinMarker)); recoveryBtn.hidden=window.REKIRA_MEDIA_PIN_RECOVERY!==true||!sc.some(x=>!!x.rekiraPinMarker); badgeSectores.textContent=sc.length+(sc.length===1?' sector':' sectores');
     let base = window.location.href; base = base.substring(0, base.lastIndexOf('/') + 1); const appBase = base + 'app_responsable.html?sector=';
     const qc=document.getElementById('quickSelectContainer'); if(qc) qc.innerHTML='';
     if(!sc.length){
