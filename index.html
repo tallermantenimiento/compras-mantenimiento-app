@@ -439,8 +439,8 @@
 
 <!-- Tu config (SIN type=module) -->
 <script src="./firebase-config.js"></script>
-<script src="./rekira-media-config.js?v=R04"></script>
-<script src="./rekira-media.js?v=R04"></script>
+<script src="./rekira-media-config.js?v=R05"></script>
+<script src="./rekira-media.js?v=R05"></script>
 
 <!-- Chart -->
 <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
@@ -819,6 +819,57 @@ main{max-width:1400px;}
 
   const nuevoSectorNombre=document.getElementById('nuevoSectorNombre');
   const nuevoSectorPassword=document.getElementById('nuevoSectorPassword');
+  const pinMigrationEnabled=window.REKIRA_MEDIA_PIN_MIGRATION===true;
+  const migrationBtn=document.createElement('button');migrationBtn.type='button';migrationBtn.className='btn-sm';migrationBtn.textContent='Activar acceso multimedia con códigos actuales';migrationBtn.hidden=true;
+  document.getElementById('adminSectoresBody')?.prepend(migrationBtn);
+  migrationBtn.onclick=async()=>{
+    const pending=sectoresCache.filter(x=>!x.rekiraPinMarker);
+    if(!pending.length)return;
+    const missing=pending.filter(x=>!x.password);
+    if(missing.length){alert('Hay sectores sin código: '+missing.map(x=>x.nombre).join(', ')+'. Configura su código habitual antes de migrar.');return;}
+    if(!confirm('Se conservarán los códigos actuales y se retirarán de los datos públicos. Los terminales accederán con el código que ya tienen guardado. ¿Continuar?'))return;
+    migrationBtn.disabled=true;
+    try{
+      const payload=pending.map(x=>({sector:x.slug,pin:x.password}));
+      await RekiraMedia.adminPin('stage',{sectors:payload},async result=>{
+        if(!Array.isArray(result?.sectors)||result.sectors.length!==pending.length)throw Error('Resultado incompleto; no se ha modificado Firebase.');
+        const marks=new Map(result.sectors.map(x=>[x.sector,x.marker]));
+        if(pending.some(x=>!/^rk-migrated-[a-f0-9]{64}$/.test(marks.get(x.slug)||'')))throw Error('Marcador inválido.');
+        await db.runTransaction(async tx=>{
+          const refs=pending.map(x=>db.collection('sectores').doc(x.slug));
+          const docs=await Promise.all(refs.map(ref=>tx.get(ref)));
+          pending.forEach((x,i)=>{if(!docs[i].exists||docs[i].data().password!==x.password||docs[i].data().rekiraPinMarker)throw Error('El sector ha cambiado, no se ha aplicado la migración.');});
+          pending.forEach((x,i)=>tx.update(refs[i],{password:marks.get(x.slug),rekiraPinMarker:marks.get(x.slug)}));
+        });
+      });
+      alert('Accesos migrados. Los terminales conservarán su código habitual.');
+    }catch(err){alert(err.message||'No se pudo completar la migración.');}
+    finally{migrationBtn.disabled=false;}
+  };
+
+  // Solo visible durante una reversión autorizada por el administrador.
+  const recoveryBtn=document.createElement('button');recoveryBtn.type='button';recoveryBtn.className='btn-sm danger';recoveryBtn.textContent='Restaurar códigos anteriores (reversión)';recoveryBtn.hidden=true;
+  document.getElementById('adminSectoresBody')?.prepend(recoveryBtn);
+  recoveryBtn.onclick=async()=>{
+    const active=sectoresCache.filter(x=>x.rekiraPinMarker);
+    if(!active.length||!confirm('Reversión de emergencia: los códigos volverán al almacenamiento antiguo. ¿Continuar?'))return;
+    recoveryBtn.disabled=true;
+    try{
+      await RekiraMedia.adminPin('recover',{sectors:active.map(x=>x.slug)},async result=>{
+        const rows=new Map((result?.sectors||[]).map(x=>[x.sector,x]));
+        if(rows.size!==active.length||active.some(x=>rows.get(x.slug)?.marker!==x.rekiraPinMarker||typeof rows.get(x.slug)?.pin!=='string'||!rows.get(x.slug).pin))throw Error('Recuperación incompleta. No se modificó Firebase.');
+        await db.runTransaction(async tx=>{
+          const refs=active.map(x=>db.collection('sectores').doc(x.slug));
+          const docs=await Promise.all(refs.map(ref=>tx.get(ref)));
+          active.forEach((x,i)=>{const d=docs[i].data();if(!docs[i].exists||d.password!==x.rekiraPinMarker||d.rekiraPinMarker!==x.rekiraPinMarker)throw Error('El sector ha cambiado. No se ha restaurado ningún código.');});
+          active.forEach((x,i)=>tx.update(refs[i],{password:rows.get(x.slug).pin,rekiraPinMarker:firebase.firestore.FieldValue.delete()}));
+        });
+      });
+      alert('Códigos restaurados. Desactiva la recuperación y restaura la versión anterior del servicio.');
+    }catch(err){alert(err.message||'No se completó la recuperación.');}
+    finally{recoveryBtn.disabled=false;}
+  };
+  
   const btnCrearSector=document.getElementById('btnCrearSector');
   const tbodySectores=document.getElementById('tbodySectores');
   const badgeSectores=document.getElementById('badgeSectores');
@@ -911,7 +962,7 @@ main{max-width:1400px;}
       const s=[];
       snapshot.forEach(d=>{
         const da=d.data()||{};
-        s.push({id:d.id, nombre:da.nombre||d.id, slug:da.slug||d.id, password:da.password||''});
+        s.push({id:d.id, nombre:da.nombre||d.id, slug:da.slug||d.id, password:da.password||'',rekiraPinMarker:da.rekiraPinMarker||''});
       });
       sectoresCache=s;
       renderSectores();comprasActualizarSectores();
@@ -997,7 +1048,7 @@ main{max-width:1400px;}
   }
 
   function renderSectores(){
-    tbodySectores.innerHTML=''; const sc=sectoresCache||[]; badgeSectores.textContent=sc.length+(sc.length===1?' sector':' sectores');
+    tbodySectores.innerHTML=''; const sc=sectoresCache||[]; migrationBtn.hidden=!pinMigrationEnabled||!sc.length||sc.every(x=>!!x.rekiraPinMarker); recoveryBtn.hidden=window.REKIRA_MEDIA_PIN_RECOVERY!==true||!sc.some(x=>!!x.rekiraPinMarker); badgeSectores.textContent=sc.length+(sc.length===1?' sector':' sectores');
     let base = window.location.href; base = base.substring(0, base.lastIndexOf('/') + 1); const appBase = base + 'app_responsable.html?sector=';
     const qc=document.getElementById('quickSelectContainer'); if(qc) qc.innerHTML='';
     if(!sc.length){
@@ -1025,6 +1076,11 @@ main{max-width:1400px;}
   }
 
   function cambiarClave(s){
+    if(s.rekiraPinMarker){
+      const nueva=prompt('Introduce el nuevo código del sector '+s.nombre+'. Deja en blanco para desactivar su acceso.','');
+      if(nueva===null)return;
+      RekiraMedia.adminPin('change',{sector:s.slug,pin:nueva.trim(),enabled:!!nueva.trim()}).then(()=>alert(nueva.trim()?'Código actualizado. Las autorizaciones anteriores quedan revocadas.':'Sector desactivado.')).catch(e=>alert(e.message));return;
+    }
     const nueva = prompt("Introduce la nueva contraseña para el sector " + s.nombre + ":\n(Deja en blanco para quitarla)", s.password);
     if(nueva === null) return; 
     db.collection('sectores').doc(s.slug).update({password: nueva.trim()})
@@ -1267,13 +1323,20 @@ main{max-width:1400px;}
 
   btnCrearSector.addEventListener('click',function(){
     const n=(nuevoSectorNombre.value||'').trim(); const pw=(nuevoSectorPassword.value||'').trim(); if(!n){alert('Falta nombre');return;} const s=slug(n); if(!s){alert('Nombre no válido');return;}
+    if(pinMigrationEnabled){
+      if(!pw){alert('Introduce un código para el nuevo sector.');return;}
+      RekiraMedia.adminPin('stage',{sectors:[{sector:s,pin:pw}]},async result=>{
+        const m=result?.sectors?.find(x=>x.sector===s)?.marker;if(!/^rk-migrated-[a-f0-9]{64}$/.test(m||''))throw Error('Marcador no válido.');
+        await db.runTransaction(async tx=>{const ref=db.collection('sectores').doc(s),doc=await tx.get(ref);if(doc.exists)throw Error('El sector ya existe.');tx.set(ref,{nombre:n,slug:s,password:m,rekiraPinMarker:m,creadoEn:firebase.firestore.FieldValue.serverTimestamp()});});
+      }).then(()=>{nuevoSectorNombre.value='';nuevoSectorPassword.value='';}).catch(e=>alert(e.message));return;
+    }
     db.collection('sectores').doc(s).set({ nombre:n, slug:s, password:pw, creadoEn:firebase.firestore.FieldValue.serverTimestamp() }).then(()=>{ nuevoSectorNombre.value=''; nuevoSectorPassword.value=''; }).catch(e=>alert('Error: '+e));
   });
 
   tbodySectores.addEventListener('click',function(e){
     const b=e.target.closest('button'); if(!b)return;
     if(b.classList.contains('copy')){ const l=b.dataset.link; navigator.clipboard.writeText(l).then(()=>{ b.textContent='Copiado'; setTimeout(()=>b.textContent='Copiar enlace',1500); }); return; }
-    if(b.textContent==='Borrar'){ if(confirm('¿Borrar sector?')) db.collection('sectores').doc(b.dataset.slug).delete(); }
+    if(b.textContent==='Borrar'&&confirm('¿Borrar sector?')){const s=sectoresCache.find(x=>x.slug===b.dataset.slug);if(s?.rekiraPinMarker){RekiraMedia.adminPin('change',{sector:s.slug,enabled:false},()=>db.collection('sectores').doc(s.slug).delete()).catch(e=>alert(e.message));}else db.collection('sectores').doc(b.dataset.slug).delete();}
   });
 
   btnCrearEmpresa.addEventListener('click',function(){ const n=(nuevaEmpresaNombre.value||'').trim().toUpperCase(); if(!n)return; if(empresasCache.some(e=>e.nombre===n)){alert('Ya existe');return;} db.collection('empresas').add({nombre:n}).then(()=>{nuevaEmpresaNombre.value='';}); });

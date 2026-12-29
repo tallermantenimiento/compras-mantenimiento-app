@@ -75,8 +75,8 @@
   <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-auth-compat.js"></script>
   <script src="firebase-config.js"></script>
-  <script src="./rekira-media-config.js?v=R04"></script>
-  <script src="./rekira-media.js?v=R04"></script>
+  <script src="./rekira-media-config.js?v=R05"></script>
+  <script src="./rekira-media.js?v=R05"></script>
 </head>
 <body>
 
@@ -211,6 +211,23 @@
         }
 
         var data = doc.data() || {};
+        if(typeof data.rekiraPinMarker==='string' && /^rk-migrated-[a-f0-9]{64}$/.test(data.rekiraPinMarker)){
+            RekiraMedia.usePrivateTerminal(sectorSlug);
+            const verifyCurrent=async function(pin){
+                if(!pin)return false;
+                btnUnlock.disabled=true;
+                try{
+                    await RekiraMedia.loginTerminal(sectorSlug,pin);
+                    localStorage.setItem('pwd_'+sectorSlug,pin);
+                    inputLock.value='';iniciarApp();return true;
+                }catch(err){lockMsg.textContent=err.message;return false;}
+                finally{btnUnlock.disabled=false;}
+            };
+            btnUnlock.onclick=()=>verifyCurrent(inputLock.value.trim());
+            const saved=localStorage.getItem('pwd_'+sectorSlug)||'';
+            if(saved)verifyCurrent(saved);
+            return;
+        }
         var serverPass = data.password || ""; // Si no hay pass en DB, es ""
 
         // Si NO hay contraseña configurada en el panel, entra directo
