@@ -1,4 +1,4 @@
-const {PinError,stagePins,loginPin,pinIdentity,changePin,legacyBlocked,verifyMarker}=(()=>{
+const {PinError,stagePins,loginPin,pinIdentity,changePin,legacyBlocked,verifyMarker,recoverPins}=(()=>{
 // R05: credentials are never read from a public Firestore document to authorize media.
 // This feature is deliberately disabled until a private credential migration is verified.
 const enc=new TextEncoder(),hex=b=>Array.from(new Uint8Array(b),n=>n.toString(16).padStart(2,'0')).join('');
@@ -106,7 +106,7 @@ async function recoverPins(env,user,sectors){
  return {sectors:rows};
 }
 
-return {PinError,stagePins,loginPin,pinIdentity,changePin,legacyBlocked,verifyMarker};
+return {PinError,stagePins,loginPin,pinIdentity,changePin,legacyBlocked,verifyMarker,recoverPins};
 })();
 const page=(nonce,centralOrigin='')=>`<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>REKIRA · Archivos del pedido</title><style nonce="${nonce}">
 *{box-sizing:border-box}body{margin:0;background:#111b23;color:#f1f5f9;font:16px system-ui,sans-serif}main{max-width:760px;margin:auto;padding:20px}header{border-bottom:1px solid #334155;padding:16px 0;margin-bottom:20px}header strong{color:#52d5ce;letter-spacing:2px;font-size:24px}h1{font-size:23px;margin:12px 0}h2{font-size:17px}p,small{color:#b4c3ce}section,article{background:#1b2933;border:1px solid #344752;border-radius:12px;padding:16px;margin:12px 0}button,label.pick{display:inline-block;background:#207f7d;color:white;border:0;border-radius:8px;padding:12px 16px;font:inherit;cursor:pointer;margin:4px 4px 4px 0}button.secondary,label.secondary{background:#334653}button.danger{background:#7d3036}button:disabled{opacity:.5;cursor:default}input[type=password]{width:100%;padding:12px;color:#fff;background:#101b22;border:1px solid #526672;border-radius:8px;font-size:16px}input[type=file]{position:absolute;width:1px;height:1px;opacity:0}label.pick:focus-within{outline:2px solid #52d5ce}#status{white-space:pre-wrap;min-height:1.5em;color:#93e5df}#status.error{color:#fca5a5}progress{width:100%}img,video{max-width:100%;max-height:70vh;display:block;margin:10px auto}article h3{margin:0 0 6px;font-size:16px;overflow-wrap:anywhere}article p{margin:5px 0;overflow-wrap:anywhere}#files{margin-top:16px}[hidden]{display:none!important}.toolbar{display:flex;flex-wrap:wrap;align-items:center}.muted{color:#aab8c5}#queue{list-style:none;padding:0}#queue li{padding:7px;overflow-wrap:anywhere}
@@ -196,7 +196,7 @@ async function archiveFinalize(){
 let adminBusy=false;
 window.addEventListener('message',async e=>{
  if(pinAdmin&&bridgeValid()&&isCentral()&&e.origin===openerOrigin&&e.source===window.opener&&e.data?.operation===operation){
-  if(e.data.type==='rekira-pin-admin-request'&&!adminBusy&&['stage','change'].includes(e.data.action)){
+  if(e.data.type==='rekira-pin-admin-request'&&!adminBusy&&['stage','change','recover'].includes(e.data.action)){
    adminBusy=true;
    try{const response=await request('/api/pin-admin/'+e.data.action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(e.data.payload)});const result=await response.json();window.opener.postMessage({type:'rekira-pin-admin-result',operation,result},openerOrigin);status('Acceso privado preparado. Guardando cambios en REKIRA…')}
    catch(err){window.opener.postMessage({type:'rekira-pin-admin-error',operation,message:err.message},openerOrigin);status(err.message,true)}
@@ -245,8 +245,6 @@ $('finish').onclick=()=>{if((busy||queue.length)&&!confirm('Hay archivos pendien
 window.addEventListener('beforeunload',e=>{if(busy||queue.length){e.preventDefault();e.returnValue=''}});window.addEventListener('pagehide',revoke);
 if(privatePin){$('login').hidden=true;status('Verificando autorización del terminal…');if(contextValid()&&bridgeValid())window.opener.postMessage({type:'rekira-pin-request',operation,sector,order},openerOrigin);else status('Vuelve a REKIRA para enviar el archivo.',true)}else{const remembered=sessionStorage.getItem('rekira-media-'+mode)||localStorage.getItem('rekira-media-'+mode);if(remembered)login(remembered,true)}
 </script></main></body></html>`;
-
-
 
 const LIMIT=20*1024*1024, CHUNK=512*1024;
 const IDENT=/^[A-Za-z0-9_-]{1,120}$/;
@@ -392,6 +390,7 @@ export function makeHandler({verify=verifyOrder,markerCheck=verifyMarker}={}){
    if(url.pathname==='/api/enroll'&&req.method==='POST')return await enroll(req,env);
    const user=await authorize(req,env);
    if(url.pathname==='/api/pin-admin/stage'&&req.method==='POST')return json(await stagePins(env,user,(await bodyJSON(req,20000)).sectors));
+   if(url.pathname==='/api/pin-admin/recover'&&req.method==='POST')return json(await recoverPins(env,user,(await bodyJSON(req,20000)).sectors));
    if(url.pathname==='/api/pin-admin/change'&&req.method==='POST')return json(await changePin(env,user,await bodyJSON(req),markerCheck));
    if(url.pathname==='/api/session'&&req.method==='GET')return json({role:user.role,sector:user.sector||null,actor:user.actor});
    if(url.pathname==='/api/metadata-session'&&req.method==='POST')return await issueMetadata(user,env);

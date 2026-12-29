@@ -86,7 +86,7 @@ async function archiveFinalize(){
 let adminBusy=false;
 window.addEventListener('message',async e=>{
  if(pinAdmin&&bridgeValid()&&isCentral()&&e.origin===openerOrigin&&e.source===window.opener&&e.data?.operation===operation){
-  if(e.data.type==='rekira-pin-admin-request'&&!adminBusy&&['stage','change'].includes(e.data.action)){
+  if(e.data.type==='rekira-pin-admin-request'&&!adminBusy&&['stage','change','recover'].includes(e.data.action)){
    adminBusy=true;
    try{const response=await request('/api/pin-admin/'+e.data.action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(e.data.payload)});const result=await response.json();window.opener.postMessage({type:'rekira-pin-admin-result',operation,result},openerOrigin);status('Acceso privado preparado. Guardando cambios en REKIRA…')}
    catch(err){window.opener.postMessage({type:'rekira-pin-admin-error',operation,message:err.message},openerOrigin);status(err.message,true)}

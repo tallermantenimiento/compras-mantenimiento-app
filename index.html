@@ -847,6 +847,29 @@ main{max-width:1400px;}
     finally{migrationBtn.disabled=false;}
   };
 
+  // Solo visible durante una reversión autorizada por el administrador.
+  const recoveryBtn=document.createElement('button');recoveryBtn.type='button';recoveryBtn.className='btn-sm danger';recoveryBtn.textContent='Restaurar códigos anteriores (reversión)';recoveryBtn.hidden=true;
+  document.getElementById('adminSectoresBody')?.prepend(recoveryBtn);
+  recoveryBtn.onclick=async()=>{
+    const active=sectoresCache.filter(x=>x.rekiraPinMarker);
+    if(!active.length||!confirm('Reversión de emergencia: los códigos volverán al almacenamiento antiguo. ¿Continuar?'))return;
+    recoveryBtn.disabled=true;
+    try{
+      await RekiraMedia.adminPin('recover',{sectors:active.map(x=>x.slug)},async result=>{
+        const rows=new Map((result?.sectors||[]).map(x=>[x.sector,x]));
+        if(rows.size!==active.length||active.some(x=>rows.get(x.slug)?.marker!==x.rekiraPinMarker||typeof rows.get(x.slug)?.pin!=='string'||!rows.get(x.slug).pin))throw Error('Recuperación incompleta. No se modificó Firebase.');
+        await db.runTransaction(async tx=>{
+          const refs=active.map(x=>db.collection('sectores').doc(x.slug));
+          const docs=await Promise.all(refs.map(ref=>tx.get(ref)));
+          active.forEach((x,i)=>{const d=docs[i].data();if(!docs[i].exists||d.password!==x.rekiraPinMarker||d.rekiraPinMarker!==x.rekiraPinMarker)throw Error('El sector ha cambiado. No se ha restaurado ningún código.');});
+          active.forEach((x,i)=>tx.update(refs[i],{password:rows.get(x.slug).pin,rekiraPinMarker:firebase.firestore.FieldValue.delete()}));
+        });
+      });
+      alert('Códigos restaurados. Desactiva la recuperación y restaura la versión anterior del servicio.');
+    }catch(err){alert(err.message||'No se completó la recuperación.');}
+    finally{recoveryBtn.disabled=false;}
+  };
+  
   const btnCrearSector=document.getElementById('btnCrearSector');
   const tbodySectores=document.getElementById('tbodySectores');
   const badgeSectores=document.getElementById('badgeSectores');
@@ -1025,7 +1048,7 @@ main{max-width:1400px;}
   }
 
   function renderSectores(){
-    tbodySectores.innerHTML=''; const sc=sectoresCache||[]; migrationBtn.hidden=!pinMigrationEnabled||!sc.length||sc.every(x=>!!x.rekiraPinMarker); badgeSectores.textContent=sc.length+(sc.length===1?' sector':' sectores');
+    tbodySectores.innerHTML=''; const sc=sectoresCache||[]; migrationBtn.hidden=!pinMigrationEnabled||!sc.length||sc.every(x=>!!x.rekiraPinMarker); recoveryBtn.hidden=window.REKIRA_MEDIA_PIN_RECOVERY!==true||!sc.some(x=>!!x.rekiraPinMarker); badgeSectores.textContent=sc.length+(sc.length===1?' sector':' sectores');
     let base = window.location.href; base = base.substring(0, base.lastIndexOf('/') + 1); const appBase = base + 'app_responsable.html?sector=';
     const qc=document.getElementById('quickSelectContainer'); if(qc) qc.innerHTML='';
     if(!sc.length){

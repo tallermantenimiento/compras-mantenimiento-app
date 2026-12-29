@@ -1,5 +1,5 @@
 import { page } from './page.mjs';
-import { PinError,stagePins,loginPin,pinIdentity,changePin,legacyBlocked,verifyMarker } from './pin-auth.mjs';
+import { PinError,stagePins,loginPin,pinIdentity,changePin,legacyBlocked,verifyMarker,recoverPins } from './pin-auth.mjs';
 const LIMIT=20*1024*1024, CHUNK=512*1024;
 const IDENT=/^[A-Za-z0-9_-]{1,120}$/;
 const SECTOR=/^[A-Za-z0-9_-]+(?: [A-Za-z0-9_-]+)*$/;
@@ -144,6 +144,7 @@ export function makeHandler({verify=verifyOrder,markerCheck=verifyMarker}={}){
    if(url.pathname==='/api/enroll'&&req.method==='POST')return await enroll(req,env);
    const user=await authorize(req,env);
    if(url.pathname==='/api/pin-admin/stage'&&req.method==='POST')return json(await stagePins(env,user,(await bodyJSON(req,20000)).sectors));
+   if(url.pathname==='/api/pin-admin/recover'&&req.method==='POST')return json(await recoverPins(env,user,(await bodyJSON(req,20000)).sectors));
    if(url.pathname==='/api/pin-admin/change'&&req.method==='POST')return json(await changePin(env,user,await bodyJSON(req),markerCheck));
    if(url.pathname==='/api/session'&&req.method==='GET')return json({role:user.role,sector:user.sector||null,actor:user.actor});
    if(url.pathname==='/api/metadata-session'&&req.method==='POST')return await issueMetadata(user,env);
