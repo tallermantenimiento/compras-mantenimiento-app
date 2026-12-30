@@ -49,6 +49,38 @@ async function enroll(req,env){
  requireThat(created,401,'Código de alta no válido para este dispositivo, ya utilizado o caducado.');
  return json({token});
 }
+async function manageCentralDevices(req,env,user,url){
+ requireThat(user.role==='central',403,'Solo Central puede gestionar ordenadores.');
+ const db=env.MEDIA,now=new Date().toISOString();
+ if(req.method==='GET'&&url.pathname==='/api/central-devices'){
+  const rows=await db.prepare("SELECT id,actor,created_at,CASE WHEN token_hash=? THEN 1 ELSE 0 END AS current FROM media_devices WHERE role='central' AND revoked_at IS NULL ORDER BY created_at DESC").bind(user.digest).all();
+  return json({devices:rows.results||[]});
+ }
+ requireThat(req.headers.get('Origin')===url.origin,403,'Origen no autorizado.');
+ if(req.method==='POST'&&url.pathname==='/api/central-devices'){
+  const data=await bodyJSON(req),name=typeof data?.name==='string'?data.name.trim():'';
+  requireThat(name.length>=1&&name.length<=65,400,'Indica un nombre de ordenador de hasta 65 caracteres.');
+  const code=randomToken('rk-enroll-'),expiresAt=new Date(Date.now()+10*60000).toISOString();
+  await db.batch([
+   db.prepare("DELETE FROM media_enrollments WHERE role='central' AND (expires_at<=? OR consumed_at IS NOT NULL)").bind(now),
+   db.prepare("INSERT INTO media_enrollments(code_hash,role,sector,actor,expires_at) VALUES(?,'central',NULL,?,?)").bind(await hash(code),name,expiresAt)
+  ]);
+  return json({code,expiresAt});
+ }
+ const id=url.pathname.split('/')[3];
+ if(req.method==='DELETE'&&UUID.test(id||'')){
+  const device=await db.prepare("SELECT token_hash FROM media_devices WHERE role='central' AND id=? AND revoked_at IS NULL").bind(id).first();
+  requireThat(device,404,'Ordenador no encontrado.');
+  requireThat(device.token_hash!==user.digest,409,'No puedes eliminar el acceso de este ordenador.');
+  await db.batch([
+   db.prepare('DELETE FROM media_metadata_sessions WHERE owner_hash=?').bind(device.token_hash),
+   db.prepare("DELETE FROM media_enrollments WHERE role='central' AND device_id=?").bind(id),
+   db.prepare("DELETE FROM media_devices WHERE role='central' AND id=? AND token_hash=?").bind(id,device.token_hash)
+  ]);
+  return json({ok:true});
+ }
+ return json({error:'Operación no admitida.'},405);
+}
 async function issueMetadata(user,env){
  requireThat(user.role==='central',403,'Solo Central puede consultar los recuentos.');
  const token=randomToken('rk-count-'),digest=await hash(token),expiresAt=new Date(Date.now()+8*3600000).toISOString();
@@ -143,6 +175,7 @@ export function makeHandler({verify=verifyOrder,markerCheck=verifyMarker}={}){
    requireThat(!req.headers.get('Origin')||req.headers.get('Origin')===url.origin,403,'Origen no autorizado.');
    if(url.pathname==='/api/enroll'&&req.method==='POST')return await enroll(req,env);
    const user=await authorize(req,env);
+   if(url.pathname==='/api/central-devices'||url.pathname.startsWith('/api/central-devices/'))return await manageCentralDevices(req,env,user,url);
    if(url.pathname==='/api/pin-admin/stage'&&req.method==='POST')return json(await stagePins(env,user,(await bodyJSON(req,20000)).sectors));
    if(url.pathname==='/api/pin-admin/recover'&&req.method==='POST')return json(await recoverPins(env,user,(await bodyJSON(req,20000)).sectors));
    if(url.pathname==='/api/pin-admin/change'&&req.method==='POST')return json(await changePin(env,user,await bodyJSON(req),markerCheck));
