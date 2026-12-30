@@ -250,7 +250,7 @@ async function listDevices(){
 }
 $('new-device').onclick=async()=>{const name=$('device-name').value.trim();if(!name){status('Indica el nombre del otro PC.',true);return}const btn=$('new-device');btn.disabled=true;try{const result=await(await request('/api/central-devices',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name})})).json();$('device-code-value').value=result.code;$('device-expiry').textContent='Caduca a las '+new Date(result.expiresAt).toLocaleTimeString('es-ES');$('device-code').hidden=false;status('Código de alta generado.')}catch(e){status(e.message,true)}finally{btn.disabled=false}};
 $('copy-code').onclick=async()=>{try{await navigator.clipboard.writeText($('device-code-value').value);status('Código copiado.')}catch(e){$('device-code-value').select();status('Copia el código seleccionado.')}};
-if(mode==='central')$('remember').checked=true;
+if(mode==='central'&&!sessionStorage.getItem('rekira-media-'+mode)&&!localStorage.getItem('rekira-media-'+mode))$('remember').checked=true;
 $('enter').onclick=enter;$('key').onkeydown=e=>{if(e.key==='Enter')$('enter').click()};
 $('gallery').multiple=true;if(mode==='terminal')$('gallery').setAttribute('capture','environment');
 $('gallery').onchange=e=>{if(!transferMode)select(e.target.files);e.target.value=''};if(transferMode)$('gallery').parentElement.hidden=true;
