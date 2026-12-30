@@ -6,7 +6,7 @@ import {makeHandler,makeOrderVerifier} from './worker.mjs';
 import {page} from './page.mjs';
 import vm from 'node:vm';
 const sql=new DatabaseSync(':memory:');
-sql.exec(readFileSync(new URL('./schema.sql',import.meta.url),'utf8'));
+sql.exec(readFileSync(new URL('./schema.sql',import.meta.url),'utf8'));sql.exec('CREATE TABLE media_sector_pins(sector TEXT PRIMARY KEY,marker TEXT,migrated INTEGER)');
 class Statement {
  constructor(query,args=[]){this.query=query;this.args=args.map(v=>v instanceof ArrayBuffer?new Uint8Array(v):v)}
  bind(...args){return new Statement(this.query,args)}
@@ -175,4 +175,28 @@ test('R04 sector con espacios: autorización exacta, URL codificada y aislamient
  assert.ok(res.status===201||res.status===409);assert.doesNotMatch((await res.json()).error||'',/sector|Ruta/);
  assert.equal((await upload('/api/orders/LOS%20DEL%20HIERROS/orderSpecial/'+id)).status,403);
  assert.equal((await upload('/api/orders/los%2Fdel%2Fhierros/orderSpecial/'+id)).status,404);
+});
+
+test('R06: alta Central temporal, independiente, de un solo uso, revocación y aislamiento',async()=>{
+ const route='/api/central-devices',headers={Origin:origin,'Content-Type':'application/json'},body=JSON.stringify({name:'PC pruebas'});
+ assert.equal((await request(null,route,'GET')).status,401);
+ assert.equal((await request(a,route,'GET')).status,403);
+ assert.equal((await request(a,route,'POST',body,headers)).status,403);
+ assert.equal((await request(central,route,'POST',body,{Origin:'https://otro.example'})).status,403);
+ assert.equal((await request(central,route,'POST',body)).status,403);
+ const r=await request(central,route,'POST',body,headers);assert.equal(r.status,200);
+ const {code,expiresAt}=await r.json();assert.match(code,/^rk-enroll-[a-f0-9]{64}$/);assert.ok(Date.parse(expiresAt)>Date.now()&&Date.parse(expiresAt)<=Date.now()+600000);
+ assert.ok(sql.prepare('SELECT code_hash FROM media_enrollments WHERE code_hash=?').get(await sha(code)));assert.equal(sql.prepare('SELECT code_hash FROM media_enrollments WHERE code_hash=?').get(code),undefined);
+ assert.equal((await request(null,'/api/enroll','POST',JSON.stringify({code,mode:'terminal',sector:'a'}))).status,401);
+ const issued=await request(null,'/api/enroll','POST',JSON.stringify({code,mode:'central'}));assert.equal(issued.status,200);
+ const {token}=await issued.json();assert.equal((await request(null,'/api/enroll','POST',JSON.stringify({code,mode:'central'}))).status,401);
+ const list=(await(await request(token,route)).json()).devices;const d=list.find(x=>x.current);assert.equal(d.actor,'PC pruebas');assert.ok(!('token_hash' in d));assert.equal(list.filter(x=>x.current).length,1);
+ assert.equal((await request(token,route+'/'+d.id,'DELETE',null,headers)).status,409);
+ const grant=(await(await request(token,'/api/metadata-session','POST')).json()).token;
+ assert.equal((await request(a,route+'/'+d.id,'DELETE',null,headers)).status,403);
+ assert.equal((await request(central,route+'/'+d.id,'DELETE',null,headers)).status,200);
+ assert.equal((await request(token,'/api/session')).status,401);
+ assert.equal((await request(grant,'/api/metadata','POST',JSON.stringify({orders:[]}),{Origin:env.CENTRAL_ORIGIN})).status,401);
+ assert.equal(sql.prepare('SELECT id FROM media_devices WHERE id=?').get(d.id),undefined);
+ assert.equal((await request(central,'/api/session')).status,200);
 });
