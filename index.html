@@ -541,6 +541,7 @@ main{max-width:1400px;}
           <div class="admin-sectores-wrapper">
             <div class="admin-sectores-header" id="toggleAdminSectores"><span>⚙️ Administrar / Crear sectores</span><span class="chevron">▼</span></div>
             <div class="admin-sectores-body" id="adminSectoresBody">
+              <button type="button" class="btn-sm" id="rekiraCentralDevices">Ordenadores autorizados · Multimedia</button>
               <div class="row" style="margin-top:8px; border-bottom:1px dashed var(--border); padding-bottom:12px; margin-bottom:12px;">
                 <div class="field" style="flex:1;">
                   <label for="nuevoSectorNombre">Nuevo sector</label>
@@ -830,6 +831,7 @@ main{max-width:1400px;}
     if(invalid.length)throw Error('Falta el código actual en '+invalid.map(x=>x.nombre||x.slug).join(', ')+'. No se ha modificado ningún sector.');
     return pending;
   }
+  document.getElementById('rekiraCentralDevices').onclick=()=>{window.open(window.REKIRA_MEDIA_WORKER+'/?v=R06#mode=central&action=devices','_blank');};
   const migrationBtn=document.createElement('button');migrationBtn.type='button';migrationBtn.className='btn-sm';migrationBtn.textContent='Activar multimedia en los 9 sectores (Toni excluido)';migrationBtn.hidden=true;
   document.getElementById('adminSectoresBody')?.prepend(migrationBtn);
   migrationBtn.onclick=async()=>{
